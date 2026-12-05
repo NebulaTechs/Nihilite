@@ -178,6 +178,18 @@
   (is (= :nihilite/invalid-action
          (kind-of (reject! (spec {:action :bogus}))))))
 
+(deftest modify-is-refused-on-an-entry-position
+  ;; :modify replaces the target's return value, but entry advice runs
+  ;; before the target has one. The spec must be refused before it can
+  ;; register and fire without changing anything.
+  (let [t (reject! (spec {:position :entry :action :modify}))]
+    (is (= :nihilite/modify-requires-return
+           (kind-of t)))
+    (is (nil? (reg/lookup (:id base-spec)))
+        "a refused spec must not be registered")
+    (is (empty? (reg/list-ids))
+        "a refused spec must not leave an index entry behind")))
+
 (deftest a-blank-tag-is-rejected
   ;; An empty tag groups nothing and reads like a tag, so it is refused
   ;; rather than stored.

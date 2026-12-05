@@ -638,6 +638,15 @@
                       {:nihilite/kind :nihilite/invalid-action
                        :nihilite/id spec-id
                        :nihilite/action spec-action})))
+    ;; Entry advice runs before the target has a return value, so a
+    ;; :modify bridge there cannot replace anything.
+    (when (and (= spec-pos :entry) (= spec-action :modify))
+      (throw (ex-info (str ":action :modify requires :position :return (got "
+                            spec-pos ")")
+                      {:nihilite/kind :nihilite/modify-requires-return
+                       :nihilite/id spec-id
+                       :nihilite/action spec-action
+                       :nihilite/position spec-pos})))
     (when (and (= spec-pos :redefine)
                (#{:modify :cancel} spec-action))
       (throw (ex-info (str ":action :modify|:cancel invalid on :position :redefine "
