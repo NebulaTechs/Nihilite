@@ -36,9 +36,10 @@
     |                   |          | validated: a spec without one registers and    |
     |                   |          | never fires.                                   |
    | :note             | no       | free-form description                         |
-   | :action           | no       | `:observe` (default) / `:modify` / `:cancel`  |
-   |                   |          | / `:subscriber`                               |
-   | :tag              | no       | free-form grouping label                      |"
+    | :action           | no       | `:observe` (default), `:modify` (`:return` only), |
+    |                   |          | `:cancel`, or `:subscriber`                       |
+    | :tag              | no       | non-empty opaque grouping/bookkeeping label;     |
+    |                   |          | stored on the spec and returned by `lookup`      |"
   (:require [nihilite.builder.registry :as reg]
             [nihilite.builder.capability :as cap]))
 
@@ -75,6 +76,17 @@
    caller can branch on the kind instead of matching on the message. A
    spec the registry cannot read is refused by KIND, never by whatever
    exception the reading happened to raise.
+
+   `:action :modify` is valid only with `:position :return`. An `:entry`
+   spec is rejected with `:nihilite/modify-requires-return`; `:throw` and
+   `:redefine` keep their existing rejections,
+   `:nihilite/invalid-action-on-throw` and
+   `:nihilite/invalid-action-on-redefine`.
+
+   For `:position :redefine`, `install!` uses a fixed 5000 ms timeout while
+   waiting for the redefine dispatcher. If the dispatcher is still unavailable,
+   `install!` throws
+   `:nihilite/redefine-dispatcher-unavailable` before registering the spec.
 
    THE TARGET METHOD IS CHECKED, WHEN THE JVM CAN ANSWER. The registry
    already checks the SHAPE of a spec -- the descriptor is a well-formed JVM
@@ -129,6 +141,10 @@
 (defn lookup
   "Return the registered `HookSpec` record for `:id`, or `nil` when
    no such hook is registered.
+
+   `:tag` is a non-empty, opaque grouping/bookkeeping label. The registry
+   does not interpret it: `install!` stores it on the spec, and `lookup`
+   makes it visible. There is no query-by-tag API.
 
    Note that the record is a snapshot: mutating it in-place has no
    effect on the registry. Use `swap-bridge!` to replace a bridge
@@ -204,8 +220,8 @@
    of new specs. Returns the keyword.
 
    A registered keyword still has to mean something: `install!` validates
-   what it does at the spec's `:position`, and an action the dispatch layer
-   does not recognise simply runs as `:observe`. Throws
+   what it does at the spec's `:position`, and a registered custom action
+   that the dispatch layer does not recognise runs as `:observe`. Throws
    `:nihilite/invalid-action-key` when `action-key` is not a keyword."
   [action-key]
   (reg/register-action! action-key))

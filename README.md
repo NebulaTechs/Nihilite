@@ -56,6 +56,11 @@ successfully and never fire. `:position` is `:entry`, `:return`, `:throw` or
 `:redefine`, and `:action` is `:observe` (default), `:modify`, `:cancel` or
 `:subscriber`.
 
+`:modify` is valid only at `:return`. At `:entry` it throws
+`:nihilite/modify-requires-return`; at `:throw` and `:redefine` it throws
+`:nihilite/invalid-action-on-throw` and
+`:nihilite/invalid-action-on-redefine`.
+
 A `:position` outside those four throws `:nihilite/invalid-position`, and so
 does a string that spells none of them — including a typo, which used to
 silently become `:entry` and fire at the wrong moment. The transformer
@@ -67,6 +72,10 @@ spelling of a legal position (`"ENTRY"`) is accepted and normalised.
 takes, so omitting it derives the count, and supplying one that disagrees
 throws `:nihilite/arity-descriptor-mismatch` rather than registering a hook
 that can never match.
+
+`:tag` is an optional, non-empty opaque grouping/bookkeeping label. It is
+stored on the spec and visible through `api/lookup`; there is no API for
+querying hooks by tag.
 
 `api/lookup` returns a `HookSpec` whose `:internal-class` and
 `:method-descriptor` are computed by `install!` from `:target-internal` and
@@ -108,11 +117,10 @@ observe a class-loading path re-enters its own advice when the verification
 does it. So a spec whose target class has not been loaded yet is accepted, and
 the target may load later.
 
-`install!` waits for the redefine dispatcher before weaving a `:redefine` hook,
-and throws `:nihilite/redefine-dispatcher-unavailable` if it never arrives. That
-position replaces the method body, so a hook woven before the dispatcher is
-ready would return the stub default instead of the bridge's value. Nothing is
-half-registered when it gives up.
+For `:redefine`, `install!` uses a fixed 5000 ms timeout while waiting for
+the redefine dispatcher. If it has not arrived by then, `install!` throws
+`:nihilite/redefine-dispatcher-unavailable`. Nothing is half-registered when it
+gives up.
 
 | verb | |
 | --- | --- |
@@ -123,6 +131,9 @@ half-registered when it gives up.
 | `(api/swap-bridge! id f)` | replace the bridge in place |
 | `(api/register-action! :kw)` | register a custom `:action` |
 | `(api/capability-report)` | what this JVM can do, and whether the agent is armed |
+
+`api/register-action!` accepts a custom `:action`. If the dispatch layer does
+not recognise that registered action, it runs as `:observe`.
 
 `install-status!` reports two sides that never imply each other:
 
