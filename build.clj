@@ -10,14 +10,15 @@
 (def basis (delay (b/create-basis {:project "deps.edn"})))
 (def test-basis (delay (b/create-basis {:project "deps.edn" :aliases [:dev]})))
 
-(def manifest
+(defn- jar-manifest
+  [version]
   {"Premain-Class" "nihilite.trainer.Agent"
    "Agent-Class" "nihilite.trainer.Agent"
    "Can-Redefine-Classes" "true"
    "Can-Retransform-Classes" "true"
    "Main-Class" "nihilite.trainer.Agent"
    "Implementation-Title" "Nihilite"
-   "Implementation-Version" (str/trim (slurp "VERSION"))
+   "Implementation-Version" version
    "Multi-Release" "true"})
 
 (def forbidden-entries
@@ -208,16 +209,16 @@
   nil)
 
 (defn uberjar
-  [_]
+  [{:keys [version] :or {version "nightly"}}]
   (clean nil)
   (compile-clj nil)
   (copy-main-resources!)
   (b/uber {:class-dir class-dir
            :uber-file uber-file
            :basis @basis
-           :manifest manifest
+           :manifest (jar-manifest version)
            :exclude [#"META-INF/.*\\.(?i:SF|DSA|RSA)$"]})
-  (println "Built" uber-file)
+  (println "Built" uber-file "with version" version)
   nil)
 
 (defn- forbidden-entry?
@@ -229,14 +230,14 @@
         forbidden-entries))
 
 (defn verify-jar
-  [_]
+  [{:keys [version] :or {version "nightly"}}]
   (when-not (.exists (io/file uber-file))
-    (uberjar nil))
+    (uberjar {:version version}))
   (with-open [jar (JarFile. uber-file)]
     (let [entries (map #(.getName %) (enumeration-seq (.entries jar)))
           found (vec (filter forbidden-entry? entries))
           attributes (.getMainAttributes (.getManifest jar))
-          missing (vec (for [[k v] manifest
+          missing (vec (for [[k v] (jar-manifest version)
                              :when (not= v (.getValue attributes k))]
                          [k (.getValue attributes k)]))]
       (when (seq found)
@@ -246,6 +247,42 @@
                         {:attributes missing})))))
   (println "Verified" uber-file)
   nil)
+
+(defn build
+  "Builds target/nihilite.jar. An omitted :version means nightly."
+  [opts]
+  (uberjar opts))
+
+(defn buildVer
+  "Builds the requested version and publishes a formal GitHub release with
+   the jar and its SHA-256 checksum. Requires an authenticated `gh` CLI with
+   repository write access. With no :version, builds nightly and creates no
+   release."
+  [{:keys [version] :as opts}]
+  (if (nil? version)
+    (build nil)
+    (do
+      (build opts)
+      (ensure-success!
+        "SHA-256 checksum"
+        (b/process {:command-args ["sha256sum" "nihilite.jar"]
+                    :dir "target"
+                    :out :write
+                    :out-file (str uber-file ".sha256")}))
+      (ensure-success!
+        (str "GitHub release " version)
+        (b/process
+          {:command-args
+           (mapv str
+                 ["gh" "release" "create" version
+                  uber-file
+                  (str uber-file ".sha256")
+                  "--title" (str "Nihilite " version)
+                  "--notes" (str "Nihilite " version "\n\n"
+                                 "Verify the JAR with `sha256sum -c "
+                                 "nihilite.jar.sha256`.")
+                  "--latest"])}))
+      nil)))
 
 (defn- java-command!
   "Runs `main-class` in a child JVM on the AOT + source classpath.

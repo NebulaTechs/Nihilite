@@ -201,8 +201,8 @@ jobs:
           key: cljdeps-25-${{ hashFiles('deps.edn') }}
           restore-keys: cljdeps-25-
 
-      - name: Build uberjar
-        run: clojure -T:build uberjar
+      - name: Build nightly uberjar
+        run: clojure -T:build build
 
       - name: Generate checksum
         working-directory: target
