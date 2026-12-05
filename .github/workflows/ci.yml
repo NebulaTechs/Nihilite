@@ -204,6 +204,10 @@ jobs:
       - name: Build uberjar
         run: clojure -T:build uberjar
 
+      - name: Generate checksum
+        working-directory: target
+        run: sha256sum nihilite.jar > nihilite.jar.sha256
+
       - name: Smoke test the shipped jar
         run: |
           set -euo pipefail
@@ -229,7 +233,9 @@ jobs:
         if: success()
         with:
           name: nihilite.jar
-          path: target/nihilite.jar
+          path: |
+            target/nihilite.jar
+            target/nihilite.jar.sha256
           retention-days: 14
 
       - name: Update nightly tag
@@ -245,7 +251,9 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: nightly
-          files: target/nihilite.jar
+          files: |
+            target/nihilite.jar
+            target/nihilite.jar.sha256
           prerelease: true
           generate_release_notes: false
           body: |

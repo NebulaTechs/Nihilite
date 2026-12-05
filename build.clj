@@ -17,6 +17,7 @@
    "Can-Retransform-Classes" "true"
    "Main-Class" "nihilite.trainer.Agent"
    "Implementation-Title" "Nihilite"
+   "Implementation-Version" (str/trim (slurp "VERSION"))
    "Multi-Release" "true"})
 
 (def forbidden-entries
