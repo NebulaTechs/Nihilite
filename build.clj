@@ -277,7 +277,7 @@
                  ["gh" "release" "create" version
                   uber-file
                   (str uber-file ".sha256")
-                  "--title" (str "Nihilite " version)
+                  "--title" version
                   "--notes" (str "Nihilite " version "\n\n"
                                  "Verify the JAR with `sha256sum -c "
                                  "nihilite.jar.sha256`.")
