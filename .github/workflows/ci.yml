@@ -26,7 +26,7 @@ concurrency:
 #                        static arguments there and passes them whole from
 #                        JDK 9 on), and indy is the only dispatch path.
 #   test-25 additionally runs verify-jar, because that is the JDK that ships.
-#   publish            — build uberjar + smoke + upload + nightly release.
+#   publish            — build uberjar + smoke + upload + move the nightly tag.
 #                        Needs ALL four test jobs to pass, runs on JDK 25 only,
 #                        and is skipped on pull_request (PRs get the test
 #                        gate, only pushes to master / nightly tags publish).
@@ -238,6 +238,11 @@ jobs:
             target/nihilite.jar.sha256
           retention-days: 14
 
+      # The nightly tag is the whole nightly channel: it is force-moved to
+      # the pushed commit, so it always names the newest master build. There
+      # is no nightly GitHub Release. The jar itself lives in this run's
+      # artifact, which expires after 14 days; the tag is the durable pointer
+      # to the commit that produced it.
       - name: Update nightly tag
         if: github.event_name == 'push'
         run: |
@@ -245,25 +250,3 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git tag -f nightly ${{ github.sha }}
           git push -f origin nightly
-
-      - name: Publish nightly release
-        if: github.event_name == 'push'
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: nightly
-          files: |
-            target/nihilite.jar
-            target/nihilite.jar.sha256
-          prerelease: true
-          generate_release_notes: false
-          body: |
-            This is the upload-based build of the current `${{ github.ref_name }}`.
-
-            This is **not** a release. It is a continuous build artifact that
-            gets overwritten on every CI run.
-
-            Build metadata:
-            - commit: ${{ github.sha }}
-            - ref: ${{ github.ref_name }}
-            - run: ${{ github.run_id }}
-            - actor: ${{ github.actor }}
