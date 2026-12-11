@@ -1,86 +1,92 @@
 # Hook limits
 
-There is no method that is safe to hook unconditionally. A hook is unsafe
-exactly when the advice's own machinery needs the hooked method: the generated
-advice stub resolves its forwarder var by name on every call, the advice
-dispatches through hash maps, and it logs. That cycle closes *above* the
-reentrancy guard, before the advice body is ever entered, which is why the guard
-cannot save you here. `nihilite.trainer.advice/reentrancy-guard` is real and does
-cut re-entry from a *bridge* that calls its own target — but it never gets
-consulted in these cases, because the advice body is not reached.
+There is no method that is safe to hook unconditionally, but the unsafe
+methods do not fail through one mechanism. Some overflow before the advice
+body is entered, so `nihilite.trainer.advice/reentrancy-guard` is never
+consulted. The guard only cuts re-entry from a bridge that calls its own
+target, after the advice body has already started.
 
-Two classes, and only the first is hopeless:
+The measured categories are:
 
-- **Hopeless.** `String.length`, `String.hashCode`, `Object.equals`,
-  `StringBuilder.append`, `ClassLoader.loadClass`. These sit on Clojure's own
-  hot paths, so the advice cannot run without re-entering itself. -
-  **Classpath-dependent.** `FileInputStream.read`. It is the byte path by which
+- **JVM or bootstrap boundary.** `String.hashCode` and `Object.equals` both
+  overflow before the advice body is entered, but through different cycles.
+  `String.length`, `StringBuilder.append`, and install-time
+  `ClassLoader.loadClass` remain unsafe in the older characterisation.
+- **Native target.** `Object.hashCode` is declared `native` and has no Java
+  method body for entry advice to replace. It installs, but cannot fire.
+- **Classpath-dependent.** `FileInputStream.read`. It is the byte path by which
   a `.class` or `.clj` file on a classpath *directory* becomes a `Class`
   (`BuiltinClassLoader.findClassOnPathOrNull` → `Resource.getBytes` →
   `read`). JDK classes come from the module image and jar entries come through
   `ZipFile` + `Inflater`, neither of which touches it.
 
-## Where the cycle actually closes — two wrong answers
+`ZipFile.getEntry` is not in an unsafe category: once its hammer calls the
+method on a real archive, it installs and fires.
 
-This was chased rather than assumed, and the first two explanations both look
-right from the source and neither accounts for what is measured. It is recorded
-because the wrong answers are the useful part. Read the correction below before
-relying on the sequence, though: the record of what was actually attempted is
-incomplete, and one mitigation asserted here for years was never implemented.
+## Phase 0 measurement: where the cycle actually closes
 
-**Wrong answer 1: the `reentrancy-guard` is too high.** True but not
-sufficient. `advice/reentrancy-guard` lives in `hk-onEntry`, and the generated
-stub's first three instructions are `Symbol.intern` ×2 and `Var.intern`, so the
-guard is never reached when those recurse. `javap` on Clojure 1.12.5 shows the
-chain: `Var.intern` → `Namespace.intern` → an `IPersistentMap` lookup on a
-`Symbol` key → `Symbol.hashCode()`, whose bytecode is
-`invokevirtual java/lang/String.hashCode`. That hash is still on the hot path:
-the four advice class specs (`advice.clj:207-215`, `:217-225`, `:233-242`,
-`:244-263`) declare no `:fields`, and `bytegen.clj:462` is the only thing in the
-tree that emits a static field, so the generated advice carries none and there
-is no cache taking that hash off anything.
+The previous account attributed the overflow to the advice stub resolving its
+forwarder var by name, then to the indy linking map. A JDK 27 JFR capture on
+JDK 27.0.1.1 rules both out as the direct cause for `String.hashCode`:
 
-**Measured: `String.hashCode`, `String.length` and `StringBuilder.append` all
-still overflow the stack.** (hostile-target indices 3, 2, 4.)
+- The recording contains 1,177 execution samples and 53 Java error events.
+  None contains `HookAdvice.onEntry`, `hk_onEntry`, `lookup_spec`, or
+  `linking_map`.
+- Supplementary 1,024- and 2,048-frame recordings and 53 complete SIGQUIT
+  thread dumps (1,115 thread stacks) also contain no advice entry. The
+  absence is therefore not a sampling-window artefact.
+- `clojure.lang.RT.var`, `Var.intern`, and `Symbol.intern` appear only in
+  Clojure startup/compiler stacks before the hostile window. They are not on
+  the failing path.
+- The complete failing cycle is:
 
-**Wrong answer 2: `String.intern` in the forwarder.** Also insufficient — the
-same three targets still overflow.
+  ```text
+  MethodHandleNatives.linkMethodHandleConstant
+  → String.hashCode
+  → Objects.hashCode
+  → ArraysSupport.hashCode
+  → Arrays.hashCode
+  → Objects.hash
+  → MemberName.hashCode
+  → ConcurrentHashMap.get
+  → MethodHandles$Lookup.linkMethodHandleConstant
+  ```
 
-**A correction, and what this section cannot claim.** This text used to close
-Wrong answer 1 by asserting that the advice classes "now cache the resolved
-forwarder in a static `IMPL` field filled at premain", and then used that as the
-baseline for dismissing Wrong answer 2 — "after the change above". No such field
-has ever existed. `grep -rn IMPL` over the repo outside `target/` matches only
-this file, `git log -S IMPL -- src/main/clojure/` returns no commits, and the
-sentence arrived with the three-layer refactor (`8f6847a`), not with a
-performance change. So both dismissals were argued against a baseline that was
-never built.
+  The JVM hashes the `MemberName` while resolving a method-handle constant;
+  that hash calls the hooked `String.hashCode`, which resolves another
+  method-handle constant and repeats the cycle. The advice body is never
+  entered.
 
-The measurements above are unaffected by this, and so is the conclusion the
-section reaches: the cycle that actually kills these targets is in the indy
-linking path below, which no advice-side change would have reached either. What
-cannot be recovered is the order the measurements were taken in — that was never
-recorded, and that, rather than any single explanation, is the real defect in a
-section whose job is to be the record of falsified explanations.
+`Object.equals` has a separate, measured cycle. Its exact-receiver hammer
+overflows through the indy bootstrap:
 
-**What is left.** The cycle that actually kills them sits in the **indy linking
-path**, above the advice entirely, so no advice guard can reach it:
-`iab-bootstrap` looks its anti-reentrancy placeholder up in `linking-map` under
-a Clojure vector of three Strings, and registering that placeholder happens
-*inside* the `.put` whose own hashing has already recursed. A bootstrap-loader
-target reaches this on its first call, while the call site is still linking —
-before any advice method body exists to be guarded. This is source inference,
-not measured: the overflow is too deep for the JVM to print a stack, which is
-itself a symptom of unbounded recursion rather than of a bounded failure.
+```text
+Object.equals
+→ ImmutableCollections$Set12.contains
+→ Module.allows
+→ Reflection.verifyModuleAccess
+→ Reflector.canAccess
+→ Reflector.invokeNoArgInstanceMember
+→ nihilite.trainer.indy$linking_map
+→ iab-bootstrap
+→ IndyAgentBootstrap.bootstrap
+→ MethodHandleNatives.linkCallSite
+→ Object.equals
+```
 
-The obvious next experiment is to make both maps key on identity —
-`IdentityHashMap` keyed by the call site's `MethodType`, which is one object
-per call site and never hashes a String. That has not been tried, and given the
-first two failures it should be treated as a hypothesis, not a fix.
+Here the failure is in the reflective access check around `ThreadLocal.get`
+before the linking map performs a key lookup. It is not the map key's
+`hashCode`, and replacing the map with an `IdentityHashMap` would not remove
+this cycle.
+
+These measurements invalidate the proposed identity-key experiment as a fix
+for the measured targets. The next change must target the actual cycle rather
+than a nearby hash operation.
 
 ## Measured boundary
 
-JDK 25, each target through the production `install!` path in its own JVM:
+JDK 27.0.1.1 for the corrected exact-target hammers; each target through the
+production `install!` path in its own JVM:
 
 ```sh
 clojure -T:build hostile-target-driver                # all of them
@@ -96,18 +102,17 @@ line in the log names whichever target killed the JVM.
 `hostile-safe-driver` runs the same table in `HOSTILE_MODE=safe`, which keeps
 only the three targets that cannot overflow the stack and asserts on them. It
 is the form `check` runs. It asserts that installing on each neither throws nor
-reports an empty woven count, and that `FileOutputStream.write` really fires. It
-deliberately does **not** assert that `Object.hashCode` and `ZipFile.getEntry`
-stay silent — they are "never fires" below because that is what the measurement
-found, not because it is the desired behaviour, and pinning it would make a
-future fix look like a regression.
+reports an empty woven count, and that `FileOutputStream.write` and the
+corrected `ZipFile.getEntry` hammer really fire. It deliberately does **not**
+assert that `Object.hashCode` fires: `java.lang.Object.hashCode` is native and
+has no Java method body for entry advice to enter.
 
 | Target | Outcome |
 | --- | --- |
 | `java.io.FileOutputStream.write([BII)V` | fires, re-entrancy cut |
 | `java.io.FileInputStream.read([BII)I` | classpath-dependent — see below |
-| `java.lang.Object.hashCode()I` | registers, reports woven count 1, **never fires** |
-| `java.util.zip.ZipFile.getEntry` | registers, reports woven count 1, **never fires** |
+| `java.lang.Object.hashCode()I` | installs, reports woven count 1, **never fires**; the target is native |
+| `java.util.zip.ZipFile.getEntry` | installs, reports woven count 1, **fires once** on a real ZIP entry |
 | `java.lang.String.length()I` | StackOverflowError |
 | `java.lang.String.hashCode()I` | StackOverflowError |
 | `java.lang.Object.equals(Object)` | StackOverflowError |
@@ -123,7 +128,10 @@ targets that defeat the machinery, that one for targets that survive it.
 
 "Registers but never fires" is the failure mode to watch for. `install!` returns
 a woven count and nothing throws, so every driver asserts a real firing rather
-than a successful install.
+than a successful install whenever the target has a Java method body. The
+`Object.hashCode` row is the explicit exception: it is a native method. The
+earlier `ZipFile.getEntry` "never fires" row was a harness mismatch — it opened
+and closed an archive without ever calling `getEntry`.
 
 One route to it is now closed. The `:descriptor` decides which loaded method a
 hook matches — ByteBuddy matches on it and `nihilite.builder.registry.index` keys its
