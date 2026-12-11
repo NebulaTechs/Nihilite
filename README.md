@@ -35,6 +35,10 @@ JVM that is already running. There is no `.java` source in this repository.
 clojure -T:build build          # -> target/nihilite.jar, version nightly
 ```
 
+The `nightly` channel is a moving git tag, not a release. CI force-moves it to
+the newest commit on `master`, so it always names the latest build; the jar
+itself is in that run's CI artifact.
+
 To build and publish a formal GitHub Release with the JAR and its SHA-256
 checksum, use an authenticated GitHub CLI and pass the version explicitly:
 
@@ -42,8 +46,8 @@ checksum, use an authenticated GitHub CLI and pass the version explicitly:
 clojure -T:build buildVer :version "a1.0.1"
 ```
 
-`buildVer` without `:version` also builds `nightly` and does not create a
-release.
+The release title is the bare version string. `buildVer` without `:version`
+also builds `nightly` and does not create a release.
 
 ## Run
 
