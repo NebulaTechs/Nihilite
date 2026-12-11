@@ -96,7 +96,7 @@
    field accessors for defrecord, so an accessor call on a record
    compiles (the hint degrades to reflection) and then throws
    `IllegalArgumentException: No matching field found` on every call.
-   Verified against clojure-1.12.6.jar: emit-defrecord in
+    Verified against clojure-1.12.8.jar: emit-defrecord in
    clojure/core_deftype.clj emits only the IRecord/IHashEq/IObj/
    ILookup/IPersistentMap/Map/Serializable surface plus the record body,
    with no getXxx generation."
