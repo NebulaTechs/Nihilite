@@ -25,34 +25,36 @@
    normal way to use it is one target per JVM via HOSTILE_TARGET_INDEX, and the
    last HOSTILE_BEGIN line names whatever killed it.
 
-   Measured on JDK 25, each target in its own JVM:
+   The latest relevant measurements on JDK 27.0.1.1 use hammers that invoke
+   the exact target method, rather than a more specific override:
 
-     FileOutputStream.write([BII)V      fired, nested 0
-     FileInputStream.read([BII)I        directory classpath: woven 1, advice
-                                        never entered (entry counter stays 0),
-                                        or StackOverflowError; jar-only
-                                        classpath: fires 1-2 times, no overflow
-     Object.hashCode()I                 registers, woven 1, never fires
-     ZipFile.getEntry(String)           registers, woven 1, never fires
+     FileOutputStream.write([BII)V      fires, nested 0
+     FileInputStream.read([BII)I        classpath-dependent; see
+                                        docs/hook-limits.md
+     Object.hashCode()I                 registers, woven 1, never fires;
+                                        java.lang.Object.hashCode is native
+     ZipFile.getEntry(String)           registers, woven 1, fires once on a
+                                        real ZIP entry
      String.length()I                   StackOverflowError
-     String.hashCode()I                 StackOverflowError
-     Object.equals(Object)              StackOverflowError
-     StringBuilder.append(String)       JVM assertion failure in libinstrument,
-                                        then StackOverflowError
-     ClassLoader.loadClass(String)      ClassCircularityError at install time
-     Inflater.inflate([B)I              not measured: the hammer's gzip stream
-                                        does not match a default Inflater
+     String.hashCode()I                 StackOverflowError before the advice
+                                        body is entered
+     Object.equals(Object)              StackOverflowError before the advice
+                                        body is entered
 
-   The unsafe set is not a coincidence. A hook is unsafe exactly when the
-   advice body needs the hooked method: the advice resolves a var by name
-   (clojure.lang.VT/var), dispatches through hash maps, and logs, so String,
-   Object identity and class loading are all on the advice's own path. The
-   reentrancy guard cannot help there, because the cycle closes before the
-   guard is reached."
+   The older JDK 25 characterisation also measured StringBuilder.append as a
+   JVM assertion failure followed by StackOverflowError, ClassLoader.loadClass
+   as a ClassCircularityError at install time, and did not exercise Inflater.
+
+   The unsafe set is not one failure mode. String.hashCode closes its cycle in
+   the JVM while it links a method-handle constant: MemberName.hashCode hashes
+   a String, which calls the hooked String.hashCode again. Object.equals closes
+   a different cycle while the indy bootstrap reflectively invokes
+   ThreadLocal.get: the access check calls the hooked Object.equals. Both
+   cycles close before the advice body and its reentrancy guard are reached."
   (:require [nihilite.builder.registry :as reg])
   (:import [net.bytebuddy.agent ByteBuddyAgent]
            [java.io File FileInputStream FileOutputStream]
-           [java.util.zip Inflater ZipFile])
+           [java.util.zip Inflater ZipEntry ZipFile ZipOutputStream])
   (:gen-class
     :name nihilite.test.hostileTargetDriver
     :prefix "htd-"))
@@ -82,6 +84,28 @@
     (.close zos)
     (.toString bos "ISO-8859-1")))
 
+(def ^:private zip-file
+  (doto (File/createTempFile "nihilite-hostile" ".zip")
+    (.deleteOnExit)))
+
+(def ^:private zip-entry-name "nihilite-entry.txt")
+
+(def ^:private zip-ready? (atom false))
+
+(defn- ensure-zip! []
+  ;; A real ZIP container holding one known entry. ZipFile.getEntry only has
+  ;; a meaningful target when the file it opens is a valid archive, so the
+  ;; archive is built once with ZipOutputStream/ZipEntry and then opened for
+  ;; real by the hammer.
+  (when-not @zip-ready?
+    (with-open [out (FileOutputStream. zip-file)
+                zip (ZipOutputStream. out)]
+      (.putNextEntry zip (ZipEntry. zip-entry-name))
+      (.write zip (.getBytes "nihilite zip payload" "UTF-8"))
+      (.closeEntry zip))
+    (reset! zip-ready? true))
+  zip-file)
+
 (def ^:private targets
   "target-internal / method / descriptor / arity / hammer.
    The hammer is a thunk that calls the hooked method a few times; it returns
@@ -90,11 +114,10 @@
    :check says whether HOSTILE_MODE=safe runs this target and what it then
    asserts. :fire means the bridge must actually run; :installs means only
    that installing it neither throws nor reports an empty woven count, with
-   the firing left unconstrained on purpose -- Object.hashCode and
-   ZipFile.getEntry register and never fire today, and asserting that would
-   lock the bug in rather than describe the boundary. Targets with no :check
-   are the ones that kill the JVM, plus FileInputStream.read, whose outcome
-   depends on the classpath shape and so cannot be asserted either way."
+   the firing left unconstrained on purpose. Object.hashCode remains
+   :installs because java.lang.Object.hashCode is native and has no Java
+   method body to weave; ZipFile.getEntry is :fire because its corrected
+   hammer now calls getEntry on a real ZIP entry."
   [{:label "FileInputStream.read([BII)I"
     :target-internal "java/io/FileInputStream"
     :method-name "read" :descriptor "([BII)I" :arity 3
@@ -124,13 +147,19 @@
    {:label "Object.equals(Object)"
     :target-internal "java/lang/Object"
     :method-name "equals" :descriptor "(Ljava/lang/Object;)Z" :arity 1
-    :hammer (fn [] (.equals "a" "a"))}
+    :hammer (fn [] (let [a (Object.)
+                          b (Object.)]
+                      ;; The receiver must be a plain java.lang.Object and the
+                      ;; hint must say so: on a String, Clojure would resolve
+                      ;; String.equals and the Object hook would never be
+                      ;; reached.
+                      (.equals ^Object a b)))}
 
    {:label "Object.hashCode()I"
     :target-internal "java/lang/Object"
     :method-name "hashCode" :descriptor "()I" :arity 0
     :check :installs
-    :hammer (fn [] (.hashCode "a"))}
+    :hammer (fn [] (.hashCode ^Object (Object.)))}
 
    {:label "ClassLoader.loadClass(String)"
     :target-internal "java/lang/ClassLoader"
@@ -151,10 +180,11 @@
    {:label "ZipFile.getEntry(String)"
     :target-internal "java/util/zip/ZipFile"
     :method-name "getEntry" :descriptor "(Ljava/lang/String;)Ljava/util/zip/ZipEntry;" :arity 1
-    :check :installs
-    :hammer (fn [] (try (doto (ZipFile. temp-file)
-                          (.close))
-                        (catch Exception _ nil)))}])
+    :check :fire
+    :hammer (fn [] (with-open [zf (ZipFile. (ensure-zip!))]
+                    ;; The method under test is getEntry itself; opening the
+                    ;; archive is only the precondition.
+                    (.getEntry zf zip-entry-name)))}])
 
 (defn- probe-one [{:keys [label target-internal method-name descriptor arity hammer]}]
   (let [fires   (atom 0)
@@ -229,6 +259,9 @@
 
 (defn htd-main [& args]
   (spit-bytes! (.getBytes "nihilite" "UTF-8"))
+  ;; Built before any hook is armed: creating the archive from inside the
+  ;; instrumented window would put ZipOutputStream on the advice's own path.
+  (ensure-zip!)
   (let [inst (ByteBuddyAgent/install)
         Agent (Class/forName "nihilite.trainer.Agent")
         premain (.getDeclaredMethod Agent "premain"
@@ -273,13 +306,12 @@
                     (pr-str (mapv :label targets)))
                2))
       (when (safe-mode?)
-        ;; The gate `check` runs. It asserts only what is safe to assert:
-        ;; that installing a hook on a bootstrap-loader class neither throws
-        ;; nor reports an empty woven count, and that the one target the
-        ;; project documents as working actually fires. Firing is left
-        ;; unconstrained everywhere else on purpose -- two of these three
-        ;; register and never fire today, and pinning that would freeze the
-        ;; bug rather than describe the limit.
+         ;; The gate `check` runs. It asserts only what is safe to assert:
+         ;; that installing a hook on a bootstrap-loader class neither throws
+         ;; nor reports an empty woven count, and that the targets documented
+         ;; as firing really fire. Object.hashCode remains unconstrained on
+         ;; purpose because java.lang.Object.hashCode is native and has no
+         ;; Java method body to weave.
         (when-not (= (count check-targets) (count results))
           (fail! (str "safe mode ran " (count results) " target(s), expected "
                       (count check-targets) " -- a :check tag was added or removed")
@@ -296,7 +328,8 @@
                         (pr-str (:fired r))) 6)))
         (println "DRIVER_PASS hostile-target safe subset —"
                  (count check-targets) "target(s), all installed with a non-zero"
-                 " woven count, and FileOutputStream.write fired"))
+                 " woven count, and FileOutputStream.write plus"
+                 " ZipFile.getEntry fired"))
       (println "DRIVER_PASS hostile-target characterisation complete ("
                (count results) " target(s); see HOSTILE_SUMMARY)")
       (System/exit 0))))

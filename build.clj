@@ -562,19 +562,20 @@
     :env {"HOSTILE_MODE" "safe"}
     :doc "The part of the hostile-target table that can be a gate.
 
-   The full table cannot be: several targets overflow the stack on purpose and
-   a JVM that dies ends the run. The three targets tagged :check in
-   hostile_target_driver.clj do not, and they cover the property that actually
-   broke silently before -- that installing a hook on a bootstrap-loader
-   class neither throws nor reports an empty woven count -- plus one target
-   the project documents as working, which must really fire.
+    The full table cannot be: several targets overflow the stack on purpose and
+    a JVM that dies ends the run. The three targets tagged :check in
+    hostile_target_driver.clj do not, and they cover the property that actually
+    broke silently before -- that installing a hook on a bootstrap-loader
+    class neither throws nor reports an empty woven count -- plus the two
+    targets that must really fire.
 
-   Firing is left unconstrained for the other two. Object.hashCode and
-   ZipFile.getEntry register and never fire today; asserting that would
-   freeze the bug instead of measuring the boundary, so if a future change
-   makes them fire, this still passes.
+    Object.hashCode keeps only the installation assertion because
+    java.lang.Object.hashCode is native and has no Java method body to enter.
+    FileOutputStream.write and the corrected ZipFile.getEntry hammer must
+    both fire; the earlier ZipFile row was a harness mismatch that opened an
+    archive without calling getEntry.
 
-   One JVM for the whole subset, driven by HOSTILE_MODE=safe."
+    One JVM for the whole subset, driven by HOSTILE_MODE=safe."
    }
 
   ;; `check` runs these in order. hostile-target-driver is absent on purpose: it
