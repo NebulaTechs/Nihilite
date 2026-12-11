@@ -1,8 +1,33 @@
 # Nihilite
 
-A JVM bytecode hook agent written in Clojure, with no `.java` source in the
-repo. Start it with `-javaagent:` or attach it to a running JVM, then install
-hooks at method entry, return, throw, or as a replacement method body.
+Nihilite lets you hook a JVM method at runtime, from Clojure, without owning
+the code that calls it. Point it at a method, give it a function, and that
+function runs when the method does.
+
+It ships as a single agent JAR. Start it with `-javaagent:`, or attach it to a
+JVM that is already running. There is no `.java` source in this repository.
+
+## What you can do with it
+
+- **See calls into code you do not own.** Install a hook on a JDK or
+  third-party method by name and descriptor; your function runs when the
+  method is called, with the receiver and the arguments in hand.
+- **Change what a method returns.** A `:modify` bridge at `:return` replaces
+  the result. The value is narrowed to the target's return type, and one that
+  cannot represent it is rejected rather than silently truncated.
+- **Stop a method before it runs.** A `:cancel` bridge at `:entry` skips the
+  original body.
+- **Replace a method body.** A `:redefine` bridge takes the method over
+  entirely; its return value becomes the method's result.
+- **Change behavior without restarting.** `swap-bridge!` replaces the bridge
+  on a live hook, and the next call runs the new one.
+- **Attach to a running JVM and evaluate code inside it.** Nihilite opens no
+  port of its own; the attaching side drives a session over a socket.
+- **Tell "installed" from "actually ran".** `install-status!` reports the
+  install side and the runtime side separately, so a hook that registered but
+  never fired cannot pass for a working one.
+- **Find out what the JVM can do.** `capability-report` is read-only and says
+  whether the agent is armed and whether the JVM can redefine classes.
 
 ## Build
 
@@ -14,7 +39,7 @@ To build and publish a formal GitHub Release with the JAR and its SHA-256
 checksum, use an authenticated GitHub CLI and pass the version explicitly:
 
 ```sh
-clojure -T:build buildVer :version "a1.0"
+clojure -T:build buildVer :version "a1.0.1"
 ```
 
 `buildVer` without `:version` also builds `nightly` and does not create a
@@ -58,24 +83,33 @@ runnable version is in [`examples/jdkstdlib/init.clj`](examples/jdkstdlib/init.c
 `:position` is `:entry`, `:return`, `:throw`, or `:redefine`; `:action` is
 `:observe` (default), `:modify`, `:cancel`, or `:subscriber`.
 
-- `:modify` is valid only at `:return`. At `:entry` it throws
-  `:nihilite/modify-requires-return`; `:throw` and `:redefine` retain their own
-  rejection kinds.
-- `:cancel` requires `:entry`; `:subscriber` accepts `:entry`, `:return`, or
-  `:throw`.
+| position | `:observe` | `:modify` | `:cancel` | `:subscriber` |
+| --- | --- | --- | --- | --- |
+| `:entry` | yes | no | yes | yes |
+| `:return` | yes | yes | no | yes |
+| `:throw` | yes | no | no | yes |
+| `:redefine` | yes | no | no | no |
+
+A rejected combination throws an `ex-info` carrying a `:nihilite/kind`, so a
+caller can branch on the kind instead of matching on the message:
+`:nihilite/modify-requires-return`, `:nihilite/cancel-requires-entry`,
+`:nihilite/subscriber-requires-entry`, `:nihilite/invalid-action-on-throw`,
+and `:nihilite/invalid-action-on-redefine`.
+
 - `:arity` is optional and derived from the descriptor. A contradictory value
   throws `:nihilite/arity-descriptor-mismatch`.
 - `:tag` is an optional, non-empty opaque bookkeeping label stored on the spec
   and returned by `api/lookup`. There is no query-by-tag API.
-- A custom action added by `api/register-action!` runs as `:observe` when the
-  dispatch layer does not recognise it.
+- A custom action added by `api/register-action!` is accepted by `install!`
+  and runs as `:observe` when the dispatch layer does not recognise it.
 
-Most bridges receive one `HookEvent` containing the receiver, arguments,
-return/throw state, cancellation controls, thread, timestamp, and sequence. A
-`:redefine` bridge instead receives `(self, args, method-name)`, and its return
-value replaces the original method result. `:modify` and `:redefine` values are
-checked and narrowed to the target's return type; incompatible values are
-rejected rather than silently truncated.
+Most bridges receive one `HookEvent` containing the receiver, the arguments,
+the return or throw state, the cancellation controls, `:thread-name`,
+`:timestamp-ns`, and a sequence number. A `:redefine` bridge instead receives
+`(self, args, method-name)`, and its return value replaces the original method
+result. `:modify` and `:redefine` values are checked and narrowed to the
+target's return type; incompatible values are rejected rather than silently
+truncated.
 
 When the target class is already loaded, `install!` verifies the target method
 without loading additional classes. A missing method or descriptor mismatch is
@@ -108,18 +142,20 @@ rewriting, not execution; check `:fired` only after calling the target.
 ## Limits
 
 A hook is unsafe when the advice machinery itself needs the hooked method.
-Measured outcomes on JDK 25 include:
+Measured outcomes on JDK 27.0.1.1 include:
 
 | Target | Outcome |
 | --- | --- |
 | `java.io.FileOutputStream.write([BII)V` | fires, re-entrancy cut |
-| `java.util.BitSet` `isEmpty`/`size`/`cardinality`/`get` | all four positions fire |
+| `java.util.zip.ZipFile.getEntry` | fires once on a real ZIP entry |
 | `java.io.FileInputStream.read([BII)I` | classpath-dependent, unreliable |
-| `java.lang.Object.hashCode()I` | woven, **never fires** |
-| `java.util.zip.ZipFile.getEntry` | woven, **never fires** |
-| `java.lang.String.length` / `hashCode`, `Object.equals` | StackOverflowError |
+| `java.lang.Object.hashCode()I` | installs, **never fires** — the target is native |
+| `java.lang.String.length()I` / `hashCode()I`, `java.lang.Object.equals(Object)` | StackOverflowError |
 | `java.lang.StringBuilder.append(String)` | JVM assertion failure, then StackOverflowError |
 | `java.lang.ClassLoader.loadClass(String)` | ClassCircularityError at install time |
+
+`java.util.BitSet` (`isEmpty` / `size` / `cardinality` / `get`) fires at all
+four positions.
 
 "Registers but never fires" can look like success. See
 [docs/hook-limits.md](docs/hook-limits.md) for the measurements and failure
@@ -175,7 +211,7 @@ output, and the CI check for each example.
 clojure -T:build check
 ```
 
-The check runs the contract suite plus 21 drivers against real
+The check runs one contract test and 21 driver passes against real
 `Instrumentation`. See [docs/drivers.md](docs/drivers.md) for what each driver
 proves.
 
