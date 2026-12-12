@@ -59,17 +59,17 @@
 
 (deftest failed-uninstall-still-writes-a-consistent-status
   ;; registry/uninstall! removes the spec from by-id BEFORE it retransforms,
-  ;; because hook-type-matches? (transformer.clj:71-77) reads that registry as
-  ;; its input and returns false only for a target whose bucket is empty --
-  ;; leaving the spec in place would re-weave it and uninstall would silently
-  ;; do nothing. That ordering is deliberate, not a slip.
+  ;; because hook-type-matches? reads that registry as its input and returns
+  ;; false only for a target whose bucket is empty -- leaving the spec in
+  ;; place would re-weave it and uninstall would silently do nothing. That
+  ;; ordering is deliberate, not a slip.
   ;;
-  ;; What the ordering used to cost: mark-uninstalled! (registry.clj:337-342)
-  ;; is the only writer of :registered?, and it sat AFTER the fallible
-  ;; uninstaller call, so a failed uninstall left :registered? true -- with a
-  ;; stale :woven-count and four runtime counters already zeroed by
-  ;; stats/remove-stats -- for a spec that lookup no longer returned.
-  ;; Permanently, until something reinstalled over the id.
+  ;; The status write belongs in the same ordering: mark-uninstalled! is the
+  ;; only writer of :registered?, and writing it after the fallible
+  ;; uninstaller call leaves :registered? true -- with a stale :woven-count
+  ;; and the runtime counters already zeroed by stats/remove-stats -- for a
+  ;; spec that lookup does not return, until something reinstalls over
+  ;; the id.
   (reg/install! (entry-spec "failed-uninstall"))
   (let [saved (current-uninstaller)]
     (try

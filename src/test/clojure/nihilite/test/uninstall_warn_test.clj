@@ -1,14 +1,11 @@
 (ns nihilite.test.uninstall-warn-test
   "The two WARNs a spec removal makes when nothing can be retransformed.
 
-   The first assertion's message used to say \"Bridge.uninstallSpec\" — that
-   class is gone (the Java layer was removed entirely; trainer/installer.clj
-   replaced it). What it actually checks is installer/uninstall-spec-with-
-   target!, so this namespace requires the installer itself. It used to pass
-   without that require only because the contract runner shares one JVM with
-   every other namespace, and something else had already loaded installer by
-   the time this ran; run alone, `resolve` answered nil and uninstall! threw
-   a NullPointerException instead of warning.
+   The first assertion checks installer/uninstall-spec-with-target!, so this
+   namespace requires the installer itself. Without that require `resolve`
+   answers nil and uninstall! throws a NullPointerException instead of
+   warning -- a shared JVM can hide that, because another namespace may have
+   loaded installer first.
 
    The second assertion is the registry's own half of the same report."
   (:require [clojure.test :refer [deftest is use-fixtures]]
