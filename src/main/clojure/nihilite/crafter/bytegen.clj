@@ -6,18 +6,17 @@
    classes at first-use time, with method bodies that forward to plain
    Clojure functions in their impl-ns.
 
-   This namespace accounts for every remaining *warn-on-reflection* warning in
-   src/, and deliberately so. Clojure's own guidance for a namespace with Java
+   All remaining *warn-on-reflection* warnings in src/ are in this namespace,
+   and deliberately so. Clojure's own guidance for a namespace with Java
    interop is to switch the warning on and see what it says
-   (clojure.org/dev/screening_tickets); having run it, the residue is 22 calls
-   whose receivers ByteBuddy returns as interfaces from other Java methods, so
-   the compiler cannot know the concrete type. Suppressing each one would mean
-   a type hint on nearly every builder call, kept in step with ByteBuddy's API
-   by hand, to speed up code that runs four times per JVM: once per advice
-   class. The guidance also says not to hint when it is not certain a hint
-   helps, so these are left. Any reflection warning appearing OUTSIDE this
-   namespace is a real finding -- the ones in crafter/jul and
-   trainer/advice were, and were fixed."
+   (clojure.org/dev/screening_tickets); having run it, the residue is a set of
+   calls whose receivers ByteBuddy returns as interfaces from other Java
+   methods, so the compiler cannot know the concrete type. Suppressing each
+   one would mean a type hint on nearly every builder call, kept in step with
+   ByteBuddy's API by hand, to speed up code that runs once per generated
+   advice class. The guidance also says not to hint when it is not certain a
+   hint helps, so these are left. Any reflection warning appearing OUTSIDE
+   this namespace is a real finding."
   (:import [net.bytebuddy ByteBuddy]
            [net.bytebuddy.description.annotation AnnotationDescription
                                                 AnnotationDescription$Builder]
@@ -37,14 +36,9 @@
    the return opcode that returns it, the load opcode that pushes it, and
    whether it occupies two stack slots.
 
-   These were six parallel tables over the same eight names -- one for the
-   name-to-Class mapping, one for the descriptor, one for the box class, one
-   for the return opcode, a fifth that repeated the box class under a second
-   name, and a sixth for the load opcode -- plus a seventh copy of the
-   two-slot fact written twice inside the same function. A table per fact
-   meant a new primitive had to be added in seven places, and the copies had
-   already drifted: one of them threw on an unknown type while its twin
-   returned nil.
+   A table per fact invites drift: a new primitive then has to be added in
+   every table, and the copies can disagree -- one of them throws on an
+   unknown type while its twin returns nil.
 
    One entry per primitive, keyed by the type's name, so the facts cannot
    disagree about which type they describe. `void` is absent on purpose: it
@@ -62,8 +56,8 @@
    "double"  {:class Double/TYPE  :desc "D" :box "Double"  :return-opcode Opcodes/DRETURN :load-opcode Opcodes/DLOAD :wide? true}})
 
 (defn- primitive
-  "The table entry for a primitive class, or nil when the class is not one of
-   the eight the table knows.
+  "The table entry for a primitive class, or nil when the class is not a
+   primitive the table knows.
 
    The lookup is by name rather than by identity so that `Integer/TYPE` and
    the string \"int\" reach the same entry."
@@ -72,7 +66,7 @@
 
 (defn- primitive-class
   "The Class for a primitive type named by a string, or nil when the name is
-   not one of the eight the table knows.
+   not one the table knows.
 
    `void` is the one primitive with no entry: it has no box class and no
    return opcode, because a method returning void returns without carrying
@@ -413,12 +407,12 @@
    the method specs and consumed by the AsmVisitorWrapper pass that emits
    RuntimeVisibleAnnotations for matching methods.
 
-   A pure function of the specs, not an accumulator in a global atom. It used
-   to be an atom that define-class! reset on entry and filled as it walked
-   the method list, which meant two concurrent define-class! calls raced: the
-   second one's reset wiped the first one's annotations, and the first class
-   came out with no @Advice$OnMethodEnter on it — an advice that silently
-   does nothing, which is the failure mode this project cannot have."
+   A pure function of the specs, not an accumulator in a global atom: an atom
+   that define-class! reset on entry and filled as it walked the method list
+   makes two concurrent define-class! calls race, the second one's reset
+   wiping the first one's annotations, and the first class comes out with no
+   @Advice$OnMethodEnter on it — an advice that silently does nothing, which
+   is the failure mode this project cannot have."
   [methods]
   (reduce (fn [acc spec]
             (let [name (str (:name spec))
@@ -473,21 +467,20 @@
   "Generates one class from `spec` and injects it into the system classloader.
 
    `:save-dir` is where the generated .class is ALSO written to disk, for
-   inspection. It is OFF by default, and that is deliberate: the default used
-   to be `target/classes`, a RELATIVE path, so it resolved against the
-   working directory of whatever JVM mounted the agent — the host
-   application's directory, not Nihilite's. The agent wrote six class files
-   into the application's working directory on every mount, and a JVM whose
-   working directory was not writable could not mount the agent at all:
-   ByteBuddy's saveIn threw `Could not create directory:
-   target/classes/nihilite/trainer` out of premain and the JVM aborted with
-   exit 134.
+   inspection. It is OFF by default, and that is deliberate: an implicit
+   `target/classes` would be a RELATIVE path, resolved against the working
+   directory of whatever JVM mounted the agent — the host application's
+   directory, not Nihilite's. The agent would write class files into the
+   application's working directory on every mount, and a JVM whose working
+   directory was not writable could not mount the agent at all: ByteBuddy's
+   saveIn throws `Could not create directory: target/classes/nihilite/trainer`
+   out of premain and the JVM aborts with exit 134.
 
    Nothing reads those files. The injected class leaves no classpath entry
    behind (ByteBuddy's injector deletes its temporary jar), so the
    transformer reads the advice bytecode from `generated-class-bytes` instead
    — see `nihilite.trainer.transformer/advice-locator`. The bytes are kept
-   in this JVM; the file on disk was never the source of truth.
+   in this JVM; a file on disk is never the source of truth.
 
    A caller that wants the file says where to put it: `:save-dir \"/tmp/x\"`."
   [spec]
