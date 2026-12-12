@@ -49,7 +49,7 @@
    An observer that throws must not take down the host application, so an
    Exception is caught, logged, counted and answered with ::no-return. The log
    call is deliberately NOT wrapped in its own try: a logger that fails
-   while an observer has already thrown used to swallow both, leaving no
+   while an observer has already thrown can swallow both, leaving no
    trace of either. If it throws here, the advice layer catches and wraps
    it, which is still louder than silence.
 
@@ -115,9 +115,9 @@
    through ->ctx. A context that cannot be cancelled is not an error: the
    call says so instead of pretending.
 
-   It used to set the context's :cancelled field with `set!`, which cannot
-   work: a defrecord's fields are final, so every cancel through a context
-   threw IllegalAccessError -- \"Update to non-static final field
+   Cancellation goes through the context's :cancel! closure over one
+   AtomicBoolean: a defrecord's fields are final, so `set!` on :cancelled
+   throws IllegalAccessError -- \"Update to non-static final field
    HookContext.cancelled attempted from a different class\"."
   [x value]
   (cond
@@ -320,7 +320,7 @@
    Handles the array forms a descriptor spells `[I` / `[[Lfoo;`. Those are
    not class names: Class/forName rejects every array spelling, so an
    array return type has to be built a dimension at a time with
-   Class/arrayClass. Missing that left a String bridge value unchecked
+   Class/arrayClass. Without that, a String bridge value remains unchecked
    against an int[]-returning method.
 
    Returns nil for a type no loader here can see, which the caller treats
@@ -360,14 +360,13 @@
    names the spec.
 
    `descriptor` is the target method's own descriptor and is the only
-   trustworthy source of the declared return type. An earlier version
-   took the previous call's value instead, which meant that whenever the
-   target returned null the check degenerated to `(instance? nil rv)` --
-   true for every rv, so a bridge returning an Integer against a
-   MyThing-returning method passed here and then threw a bare CCE from
-   inside the woven method. A method may return null on one call and a
-   real value on the next, so the check passed or failed depending on
-   data, not on the bridge.
+   trustworthy source of the declared return type. Taking the previous call's
+   value instead degenerates the check to `(instance? nil rv)` whenever the
+   target returns null -- true for every rv, so a bridge returning an Integer
+   against a MyThing-returning method passes here and then throws a bare CCE
+   from inside the woven method. A method may return null on one call and a
+   real value on the next, so the check would pass or fail depending on data,
+   not on the bridge.
 
    Falls back to comparing against `original` only when the declared
    type cannot be determined, which is the case for an array or a
@@ -509,9 +508,9 @@
   "A predicate over a spec: does this spec serve a call with `pcnt`
    arguments, at `position`?
 
-   The two lookup paths -- keyed by descriptor, and keyed by method name
-   alone -- ask the same two questions of every candidate, so the answers
-   live here rather than being written twice and having to stay in step.
+   The lookup paths -- keyed by descriptor, and keyed by method name
+   alone -- ask the same questions of every candidate, so the answers
+   live here rather than being duplicated across both paths.
 
    - The arity has to agree, unless the spec declares none. A spec that
      declares an arity names how many arguments its bridge receives, so a
@@ -544,13 +543,14 @@
    method, and the :redefine bridge — which takes (self args method-name)
    — then gets invoked with the 1-argument ctx and throws ArityException.
 
-   The 4-argument form keeps `position` nil for callers that genuinely do
-   not know it, matching the first spec whose method and arity agree.
+   The form without a descriptor keeps `position` nil for callers that
+   genuinely do not know it, matching the first spec whose method and arity
+   agree.
 
    A position that is given but cannot be read matches NOTHING, which is
    different from not giving one at all. The registry's normalize-position
-   answers nil for a position it does not recognise -- a typo, or one of
-   the names it dropped -- and treating that as \"match any\" would hand
+   answers nil for a position it does not recognise -- a typo, or a reserved
+   name such as :invoke-before -- and treating that as \"match any\" would hand
    back a :redefine spec for an :entry call: the very ArityException this
    function exists to prevent."
   ([^String class-internal ^String method-name parameter-count
@@ -593,9 +593,10 @@
    The value is checked against the target method's declared return type
    the same way a :modify bridge's is. A :redefine hook has no previous
    value to compare against -- it replaced the body, so nothing ran
-   before it -- which made this the one path where a wrong-shaped return
-   reached the woven method unchecked and surfaced as a bare
-   ClassCastException naming neither the hook nor the spec."
+   before it -- so the declared return type is the only available check.
+   Without that check, a wrong-shaped return reaches the woven method
+   unchecked and surfaces as a bare ClassCastException naming neither the
+   hook nor the spec."
   [host-internal method-name self args descriptor]
   (let [param-count (count args)
         spec-id     (lookup-spec-for-call host-internal method-name param-count descriptor :redefine)]

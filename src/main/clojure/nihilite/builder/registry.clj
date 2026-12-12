@@ -5,7 +5,7 @@
    install-status! are the data operations. Spec-event dispatch lives
    in nihilite.builder.registry.dispatch; per-spec counters in
    nihilite.builder.registry.stats. Keeping these split lets the data store
-   stay focused on idempotent ops and concurrent triple-write
+   stay focused on idempotent ops and concurrent multi-index
    atomicity (locking over by-id / by-target / by-method). This file
    is the single source of truth for the records (HookSpec /
    HookContext / HookEvent) and the position/action normalization."
@@ -51,8 +51,8 @@
                      :nihilite/action action-key
                      :nihilite/builtin builtin-actions})))
   ;; if, not when: the docstring promises false for "not there", and `when`
-  ;; would hand back nil -- the fourth distinct shape for "absent" in this
-  ;; codebase. A caller testing this value should not have to know which.
+  ;; would hand back nil -- another distinct shape for "absent". A caller
+  ;; testing this value should not have to know which.
   (if (contains? @actions-registry action-key)
     (do (swap! actions-registry disj action-key)
         true)
@@ -71,13 +71,10 @@
 (defrecord HookContext
   ;; The cancellation surface mirrors HookEvent's: :cancelled? and :cancel!
   ;; are closures over one AtomicBoolean, so the state can be read and set
-  ;; after the record was built.
-  ;;
-  ;; It used to be a plain boolean field, and ctx-cancel! set it with
-  ;; `set!`. A defrecord's fields are final, so that threw
-  ;; IllegalAccessError -- \"Update to non-static final field
-  ;; HookContext.cancelled attempted from a different class\" -- every time
-  ;; anyone cancelled through a context.
+  ;; after the record was built. A defrecord's fields are final, so `set!` on
+  ;; :cancelled throws IllegalAccessError -- \"Update to non-static final field
+  ;; HookContext.cancelled attempted from a different class\" -- and the closures
+  ;; keep cancellation mutable without mutating the record.
   [hook-id self args phase return-value cancelled cancelled? cancel!])
 
 (defrecord HookEvent
@@ -92,14 +89,13 @@
 (defn ctx-return
   "Return value of a HookContext/HookEvent, or nil when absent.
 
-   Keyword access, not `.getReturnValue`: Clojure 1.12 no longer emits
-   field accessors for defrecord, so an accessor call on a record
-   compiles (the hint degrades to reflection) and then throws
+   Keyword access, not `.getReturnValue`: Clojure's defrecord
+   implementation emits no field accessors for defrecord, so an accessor call
+   on a record compiles (the hint degrades to reflection) and then throws
    `IllegalArgumentException: No matching field found` on every call.
-    Verified against clojure-1.12.8.jar: emit-defrecord in
-   clojure/core_deftype.clj emits only the IRecord/IHashEq/IObj/
-   ILookup/IPersistentMap/Map/Serializable surface plus the record body,
-   with no getXxx generation."
+   `emit-defrecord` emits only the IRecord/IHashEq/IObj/ILookup/
+   IPersistentMap/Map/Serializable surface plus the record body, with no
+   getXxx generation."
   [x]
   (cond
     (instance? HookContext x) (:return-value x)
@@ -110,9 +106,9 @@
   "The positions a spec may name, in a stable order for the error message.
 
    A position outside this set cannot be woven: nihilite.trainer.bucket
-   partitions the specs into exactly these four buckets, so a spec in a
-   fifth one would be registered, report a woven count, and never fire --
-   the 'registers but never fires' mode docs/hook-limits.md documents."
+   partitions the specs into these buckets, so a spec in another position would
+   be registered, report a woven count, and never fire -- the 'registers but
+   never fires' mode docs/hook-limits.md documents."
   [:entry :return :throw :redefine])
 
 (def ^:private legal-position-set (set legal-positions))
@@ -120,15 +116,14 @@
 (defn normalize-position
   "The position keyword `p` names, or nil when it names none.
 
-   The four legal positions are :entry, :return, :throw and :redefine. A
+   The legal positions are :entry, :return, :throw and :redefine. A
    string is matched case-insensitively.
 
-   nil means \"this names no position\". It used to mean \"default to
-   :entry\", which turned a typo into a working hook of the WRONG kind: a
-   :return hook written as \"retrun\" became an :entry hook, fired at the
-   wrong moment, and said nothing. A caller that wants a default says so
-   explicitly -- install! uses :entry when the spec names no position at
-   all, and rejects anything else it cannot read."
+   nil means \"this names no position\". A default would turn a typo into a
+   working hook of the WRONG kind: a :return hook written as \"retrun\" would
+   become an :entry hook, fire at the wrong moment, and say nothing. A caller
+   that wants a default says so explicitly -- install! uses :entry when the
+   spec names no position at all, and rejects anything else it cannot read."
   [p]
   (cond
     (keyword? p) (when (contains? legal-position-set p) p)
@@ -164,8 +159,9 @@
 
 (def ^:private redefine-dispatcher-timeout-ms
   "How long install! waits for the redefine dispatcher before giving up.
-   The worker installs it a moment after premain returns; measured at 0-150ms
-   on a cold JVM, so this is generous by two orders of magnitude."
+   The worker installs it shortly after premain returns, so this timeout leaves
+   room for that startup gap without delaying ordinary installs once the
+   dispatcher is ready."
   5000)
 
 (def ^{:doc "The IFN the :redefine advice calls to reach a :redefine bridge.
@@ -198,14 +194,14 @@
    that returns the stub default until the worker catches up -- a wrong
    answer, not a missing one.
 
-   Measured, the gap is 0-150ms on a cold JVM and a real retransform costs
-   100ms+, so the normal path does not land inside it. Waiting anyway makes
-   that a guarantee rather than a timing observation, and costs nothing when
-   the dispatcher is already there, which is every install after the first.
+   The worker installs the dispatcher shortly after premain returns, so the gap
+   between agent startup and dispatcher readiness can overlap an install.
+   Waiting anyway makes dispatcher readiness a guarantee rather than a timing
+   observation, and costs nothing once the dispatcher is ready.
 
    Bounded, then it throws: a missing dispatcher means no :redefine hook can
-   work, and silently installing one that returns the stub default is the
-   failure this project has already paid for."
+   work, and silently installing one that returns the stub default hides that
+   failure."
   [spec-id]
   (if (redefine-dispatcher-ready?)
     true
@@ -444,7 +440,7 @@
                   :target-loader (target-loader target-internal)
                   :registered? true
                   ;; The previous attempt's error is not this attempt's.
-                  ;; Leaving it made install-status! report a failure and a
+                  ;; Keeping it would make install-status! report a failure and a
                   ;; success at the same time: :registered? true next to the
                   ;; :last-error of an install that is long over.
                   :last-error  nil))))
@@ -499,13 +495,12 @@
    to report it with the kind that names the problem rather than with
    whatever exception the reading happened to raise.
 
-   That separation is not decoration. The reading used to compute the
-   arity with (int arity) and the internal class name with
-   (.replace target \"/\" \".\") while the spec was still raw, so a spec
-   whose :arity was a string died on a ClassCastException and a spec
-   with no :target-internal died on a NullPointerException -- both before
-   the check written for them could run. Those two checks were dead
-   code, and the kinds they carry were unreachable.
+   That separation is not decoration. Computing the arity with (int arity)
+   and the internal class name with (.replace target \"/\" \".\") while the
+   spec is still raw kills a spec whose :arity is a string on a
+   ClassCastException and a spec with no :target-internal on a
+   NullPointerException -- both before the check written for them can run,
+   which makes those checks dead code and their kinds unreachable.
 
    The values that are opaque labels -- :id and :tag -- are read as
    strings, because the registry has no opinion about what an id looks
@@ -538,8 +533,8 @@
 
    The declared arity has to be an integer by the time this runs: the
    validator checks that before anything reads the number, because
-   reading a non-numeric arity as one is how a bad spec used to come
-   back as a ClassCastException rather than as :nihilite/bad-arity.
+   reading a non-numeric arity as one turns a bad spec into a
+   ClassCastException instead of :nihilite/bad-arity.
 
    long, not int: an int would truncate a Long arity past 2^31 into a
    negative number and turn a spec that cannot match into one that
@@ -678,11 +673,10 @@
                        :nihilite/id spec-id
                        :nihilite/action spec-action
                        :nihilite/position spec-pos})))
-    ;; The three names this project used before the positions were renamed.
-    ;; They are checked against the RAW value, because normalize-position
-    ;; answers nil for anything it does not recognise -- including these --
-    ;; and the general rule below would report them as an unknown position
-    ;; rather than as the removed names they are.
+    ;; These position names are reserved for compatibility. They are checked
+    ;; against the RAW value, because normalize-position answers nil for anything
+    ;; it does not recognise -- including these -- and the general rule below would
+    ;; report them as an unknown position rather than as reserved names.
     (when (#{:invoke-before :invoke-return :invoke-throw} (:position spec))
       (throw (ex-info (str ":position " (:position spec) " is reserved/removed; "
                             "use :entry/:return/:throw/:redefine")
@@ -709,12 +703,11 @@
    is a value the registry works with, and the target method has been
    checked against the JVM.
 
-   ATOMICITY. The spec goes into three indexes -- by-id, the target
-   bucket and the method bucket -- and the retransform that weaves it is
-   the only fallible step in the middle of that. When it fails, undo!
-   takes the new spec back out of all three and puts the previous one
-   back where it was, so a spec is either fully indexed and woven or it
-   was never there. Without that, the spec stays in by-id while
+   ATOMICITY. The spec goes into the by-id, target and method indexes, and the
+   retransform that weaves it is the only fallible step between those writes.
+   When it fails, undo! takes the new spec back out of every index and puts
+   the previous one back where it was, so a spec is either fully indexed and
+   woven or it was never there. Without that, the spec stays in by-id while
    mark-installed! never executes: lookup returns a live hook,
    install-status! reports :registered? false, and a retry via
    install-fresh! throws :nihilite/duplicate-spec-id for something the
@@ -819,14 +812,14 @@
 (defn install!
   "Install a hook spec under `:id`.
 
-   Three phases, in this order, because each one depends on the last:
+   The phases run in this order, because each one depends on the last:
    read the spec into the shapes the registry works in, refuse a spec
    that does not fit those shapes, and only then derive and index it.
 
    The derived values -- the arity, the method key, the internal class
    name -- are computed AFTER the validation, because deriving them from
-   an unvalidated spec is what used to turn a bad spec into a
-   NullPointerException instead of a kind a caller can branch on.
+   an unvalidated spec turns a bad spec into a NullPointerException
+   instead of a kind a caller can branch on.
 
    Returns true when the id was newly registered, false when it replaced
    an existing spec."
@@ -892,7 +885,7 @@
                           (catch Throwable t
                             ;; The spec is already out of by-id by the time the
                             ;; retransform runs, and it has to be: hook-type-matches?
-                            ;; (transformer.clj:71-77) reads this registry as its
+                            ;; in trainer/transformer.clj reads this registry as its
                             ;; input and returns false only for a target whose
                             ;; bucket is empty, so leaving the spec in place would
                             ;; re-weave it and uninstall would do nothing. Removal
@@ -902,12 +895,11 @@
                             ;;
                             ;; What that ordering must not cost is a status that
                             ;; contradicts the registry. mark-uninstalled! below is
-                            ;; the ONLY writer of :registered? (registry.clj:337-342),
-                            ;; and on this path it never ran, so a failed uninstall
-                            ;; used to leave :registered? true -- with a stale
-                            ;; :woven-count and four runtime counters already reset
+                            ;; the ONLY writer of :registered?. Without that write,
+                            ;; a failed uninstall leaves :registered? true -- with a
+                            ;; stale :woven-count and the runtime counters already reset
                             ;; to 0 by stats/remove-stats above -- for a spec that
-                            ;; lookup no longer returns, permanently.
+                            ;; lookup does not return, permanently.
                             ;;
                             ;; Writing it here makes both outcomes self-consistent:
                             ;; the spec is gone, the status says so, and the error is
@@ -969,19 +961,19 @@
    Contract: see `nihilite.builder.api/swap-bridge!`.
 
    The spec value itself is immutable, so a new map is built and every place
-   that holds the old one has to be rewritten. There are three, and all
-   three matter:
+   that holds the old one has to be rewritten. Every one of those places
+   matters:
 
    - `by-id` is what a fire-time lookup reads for the spec itself.
    - `index/by-target` and `by-method` are what `spec-bucket` walks, and the
      walk reads `:bridge` off the spec it finds there. A dispatch therefore
      looks the spec up in one map and calls the bridge out of another, so
-     rewriting only `by-id` swapped the map the caller can see while every
-     real invocation kept running the previous bridge.
+     rewriting only `by-id` would swap the map the caller can see while every
+     real invocation keeps running the previous bridge.
 
    It runs under the same lock and in the same remove-then-add shape as the
    replace branch of `install!` (see above), which is what keeps one spec
-   value per id in all three maps.
+   value per id in every map.
 
    Deliberately does NOT bump the revision or retransform: the shape a
    transform matches on is unchanged, so the already-woven call sites are

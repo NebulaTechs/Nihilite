@@ -3,17 +3,12 @@
    Pure data layer — depends on no other nihilite namespace. Used by
    nihilite.builder.registry (install! / uninstall! / clear! to seed/remove
    counter records) and nihilite.builder.registry.dispatch (bump-*/get-stats
-   during event firing).
-
-   The driver-observation atoms that used to live here moved to
-   nihilite.test.driver-observe on 2026-10-10 — no src/main code read
-   them, so they were test-only state shipping in the uberjar."
+   during event firing)."
   (:import [java.util.concurrent ConcurrentHashMap]))
 
 (defrecord StatsRecord
-  ;; last-ns and max-ns were timing fields for a latency measurement that
-  ;; nothing performs. :fired, :modified, :cancelled and :exceptions are the
-  ;; four install-status! reports, and all four are incremented.
+  ;; :fired, :modified, :cancelled and :exceptions are the install-status!
+  ;; counters, and each is incremented.
   [fired modified cancelled exceptions])
 
 (defonce ^:private stats-index
