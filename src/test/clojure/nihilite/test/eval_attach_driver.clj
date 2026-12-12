@@ -11,11 +11,11 @@
    and then reads the reply the target JVM sent back over the socket.
 
    Both code sources are covered. The inline one carries the code in the
-   attach argument, which the JDK's attach protocol caps at 1024 characters
-   on JDK 11 through 21, so it only works for short code. The socket one
-   carries the code on its own channel, and the driver sends a payload well
-   past that cap through it: that request could not be expressed at all
-   before, and it is the reason the protocol has a socket code source.
+   attach argument, which a v1 target caps at 1024 bytes, so it only works
+   for short code. The socket one carries the code on its own channel, and
+   the driver sends a payload well past that cap through it: that request
+   could not be expressed at all before, and it is the reason the protocol
+   has a socket code source.
 
    The spawned child gets -javaagent and a classpath holding only third-party
    jars, so every nihilite class it uses comes out of the agent jar rather
@@ -83,12 +83,11 @@
   30000)
 
 (def ^:private large-code
-  "A payload well past the 1024-character attach argument limit.
+  "A payload well past the v1 attach argument limit.
 
-   The attach argument used to carry the code itself, and the JDK's attach
-   protocol caps one argument at 1024 characters on JDK 11 through 21, so
-   this code could not be sent at all. It travels on a socket now, and its
-   size is the proof."
+   A v1 target caps one request argument at 1024 bytes, so this code cannot
+   be sent as an attach argument to one. It travels on a socket, and its size
+   is the proof."
   (str "(do"
        "    (require 'nihilite.builder.eval)"
        "    (let [pad \""
@@ -252,8 +251,8 @@
   "One full attach round trip with the code inline in the attach argument.
 
    The reply comes back over the socket. The code travels in the attach
-   argument, which the JDK caps at 1024 characters on JDK 11 through 21, so
-   this form only works for short code."
+   argument, which a v1 target caps at 1024 bytes, so this form only works
+   for short code."
   [^VirtualMachine vm ^String jar ^ServerSocket reply-server code]
   (let [token   (str (UUID/randomUUID))
         request (str "eval:tcp:127.0.0.1:" (.getLocalPort reply-server) ":" token
@@ -361,15 +360,14 @@
              (and fired (pos? fired))
              (pr-str (select-keys r [:value :error]))))
 
-    ;; 10. a payload past the attach argument limit travels on the socket.
-    ;;     This request could not be expressed before: the code used to ride
-    ;;     in the attach argument, and the JDK drops an argument longer than
-    ;;     1024 characters without a word.
-    (check "the socket payload really is past 1024 characters" problems
+    ;; 10. a payload past the v1 attach argument limit travels on the socket.
+    ;;     A v1 target drops an attach argument longer than 1024 bytes
+    ;;     without a word, so this payload has to travel on the socket.
+    (check "the socket payload really is past the v1 argument limit" problems
            (> (count large-code) 1024)
            (str "payload was " (count large-code) " characters"))
     (let [r (eval-in-target-via-socket! vm jar reply-server large-code)]
-      (check "socket code source carries a payload past 1024 chars" problems
+      (check "socket code source carries a payload past the v1 limit" problems
              (= {:pad-length 1500} (value->data r))
              (pr-str (select-keys r [:value :error]))))))
 

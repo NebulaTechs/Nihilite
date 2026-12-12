@@ -9,9 +9,9 @@
    The target must remain alive until this script finishes.
 
    The channel is a socket in both directions and nothing is written to disk.
-   That matters twice over: the attach argument has a hard 1024-character
-   limit on JDK 11 through 21, and a file needs writable storage, which a
-   phone does not always have.
+   That matters twice over: the attach request is capped at 1024 bytes per
+   argument on a v1 target and at 256KB per request on a v2 one, and a file
+   needs writable storage, which a phone does not always have.
 
    The script exits nonzero on any attach, protocol, parsing, session, or
    assertion failure."
