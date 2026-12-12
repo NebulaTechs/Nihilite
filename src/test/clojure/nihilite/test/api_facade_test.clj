@@ -30,8 +30,8 @@
   (is (true? (api/uninstall! "facade-test")))
   (is (nil? (api/lookup "facade-test")))
   ;; ...and after removal the status must stop claiming it is installed.
-  ;; mark-uninstalled! (registry.clj:337-342) is the only writer of that key,
-  ;; so a throw between the removal and the status write leaves it true forever.
+  ;; mark-uninstalled! is the only writer of that key, so a throw between the
+  ;; removal and the status write leaves it true forever.
   (is (false? (:registered? (api/install-status! "facade-test")))))
 
 (deftest list-specs-returns-installed-ids

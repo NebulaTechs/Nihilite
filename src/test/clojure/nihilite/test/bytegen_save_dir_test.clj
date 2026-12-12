@@ -1,18 +1,18 @@
 (ns nihilite.test.bytegen-save-dir-test
   "Where the generated classes are written, and where they are not.
 
-   The agent generates six classes at mount time and injects them into the
+   The agent generates its classes at mount time and injects them into the
    system classloader. Their bytes are kept in memory --
    nihilite.crafter.bytegen/generated-class-bytes -- and the transformer
-   reads them from there, so nothing on disk was ever needed.
+   reads them from there, so nothing on disk is needed.
 
-   define-class! used to save them to `target/classes`, a RELATIVE path,
-   which resolved against the working directory of whatever JVM mounted the
-   agent. That put six .class files into the host application's directory on
-   every mount, and a JVM whose working directory was not writable could not
-   mount the agent at all: ByteBuddy's saveIn threw `Could not create
+   Writing them to a RELATIVE path such as `target/classes` would resolve
+   against the working directory of whatever JVM mounted the agent. That
+   puts .class files into the host application's directory on every mount,
+   and a JVM whose working directory is not writable could not mount the
+   agent at all: ByteBuddy's saveIn throws `Could not create
    directory: target/classes/nihilite/trainer` out of premain and the JVM
-   aborted with exit 134.
+   aborts with exit 134.
 
    The driver nihilite.test.javaagent-classpath-driver proves the same thing
    end to end, from a child JVM whose working directory is a fresh temp

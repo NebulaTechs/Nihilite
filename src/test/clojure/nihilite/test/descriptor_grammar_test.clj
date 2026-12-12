@@ -12,7 +12,7 @@
    reached by a route a reader would not expect.
 
    The grammar itself is checked here rather than trusted: a validator
-   that accepts a malformed descriptor is the same failure it was added
+   that accepts a malformed descriptor is the failure this check exists
    to prevent."
   (:require [clojure.test :refer [deftest is use-fixtures]]
             [nihilite.builder.registry :as reg]
