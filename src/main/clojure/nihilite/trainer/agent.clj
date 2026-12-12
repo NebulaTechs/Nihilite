@@ -1,9 +1,8 @@
 (ns nihilite.trainer.agent
   "Java agent entry points, generated from Clojure.
 
-   nihilite.trainer.Agent replaces the original nihilite.agent.Agent + Worker
-   pair. It exposes the static entry points the JVM resolves via the JAR
-   manifest:
+   nihilite.trainer.Agent exposes the static entry points the JVM resolves via
+   the JAR manifest:
 
    ```java
    premain(String, Instrumentation)    // Premain-Class, the -javaagent path
@@ -23,7 +22,7 @@
    bindCompilerLoader() before signaling Worker ready.
 
    Like the other trainer/* classes, this is emitted via the private
-   generate-class function because the ns gen-class form spec rejects
+   generate-class! function because the ns gen-class form spec rejects
    the java.lang.instrument.Instrumentation parameter type."
   (:require [clojure.tools.logging :as log]
             [clojure.tools.logging.impl :as logimpl]
@@ -188,8 +187,8 @@
                             ;; No catch. The worker thread is non-daemon, so a
                             ;; throw here prints a stack trace and kills only
                             ;; this thread, and the latch still counts down so
-                            ;; premain is not wedged. This was the third place a
-                            ;; real startup failure disappeared into.
+                            ;; premain is not wedged. A real startup failure
+                            ;; must not disappear into it.
                             (finally
                               (agent-signalWorkerReady))))))
           worker (Thread. ^Runnable proxy-fn "nihilite-agent-worker")]
@@ -226,9 +225,9 @@
    premain has to return promptly: on the -javaagent path the JVM is holding
    the application's main thread, and a slow init script would be charged to
    application startup. Running it here rather than on the premain thread is
-   also what makes -Dnihilite.init reachable at all on this path -- it used to
-   be evaluated only from the Main-Class entry, so -javaagent: silently skipped
-   it."
+   also what makes -Dnihilite.init reachable at all on this path -- the
+   Main-Class entry has no Instrumentation, so an init script evaluated there
+   cannot weave anything and -javaagent: would silently skip it."
   [args]
   (doto (Thread. ^Runnable #(do (agent-awaitWorkerReady)
                                 (run-startup! args))
@@ -296,10 +295,10 @@
   "What `java -jar nihilite.jar` prints.
 
    The jar is an agent, not an application, and this entry point says so and
-   stops. It used to evaluate -Dnihilite.init here, which looked like it
-   worked and could not weave anything: Main-Class is handed a nil
-   Instrumentation, so every hook stayed at :pending? true with woven-count 0
-   and fired 0. Only premain and agentmain receive a real Instrumentation.
+   stops. Evaluating -Dnihilite.init here looks like it works and cannot
+   weave anything: Main-Class is handed a nil Instrumentation, so every hook
+   stays at :pending? true with woven-count 0 and fires 0. Only premain and
+   agentmain receive a real Instrumentation.
 
    Kept to three lines on purpose. Everything else -- how to mount it, what an
    init script can do, how to drive an attached JVM -- changes with the

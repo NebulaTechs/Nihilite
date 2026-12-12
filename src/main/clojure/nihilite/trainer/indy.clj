@@ -222,10 +222,10 @@
             (.remove m key)
             (ConstantCallSite. mh))
           (catch Throwable t
-            ;; Per project rule #439 the failure must surface. Silently
-            ;; resolving to a noop CallSite is what makes a hook look armed
-            ;; (woven-count 1, pending? false) while never firing, which is
-            ;; the exact failure mode this dispatch exists to remove.
+            ;; The failure must surface. Silently resolving to a noop CallSite
+            ;; is what makes a hook look armed (woven-count 1, pending? false)
+            ;; while never firing, which is the exact failure mode this
+            ;; dispatch exists to remove.
             (.remove m key)
             (throw t)))))))
 
