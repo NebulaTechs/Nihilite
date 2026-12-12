@@ -174,9 +174,11 @@ eval:TRANSPORT|CODE-SOURCE
 ```
 
 The transport is `discard` or `tcp:HOST:PORT:TOKEN`. Code is inline Base64 or
-read from a TCP socket; the socket form avoids the 1024-character attach limit
-on JDK 11 through 21. Replies are EDN maps containing `:value`, `:out`, `:err`,
-`:error`, `:session`, and `:done`.
+read from a TCP socket; the socket form keeps the code's size out of the
+attach request, which the target JVM caps at 1024 bytes per argument on a v1
+target and 256KB per request on a v2 one. The limit follows the target's
+protocol version, not the attacher's JDK. Replies are EDN maps containing
+`:value`, `:out`, `:err`, `:error`, `:session`, and `:done`.
 
 Inside the target, `nihilite.builder.eval` provides `open-session`, `eval-in`,
 `snapshot`, `interrupt`, and `close-session`. The protocol is polling, not
