@@ -11,8 +11,8 @@
    with @OnMethodExit + @AssignReturned) first, then the entry/return/
    throw advice is visited onto the replaced body. MethodDelegation
    (:redefine) is incompatible with RETRANSFORMATION mode under
-   disableClassFormatChanges (ByteBuddy issue #1097), so this ns no
-   longer uses the generic dispatcher."
+   disableClassFormatChanges (ByteBuddy issue #1097), so :redefine goes
+   through Advice instead of the generic dispatcher."
   (:require [clojure.tools.logging :as log]
             [nihilite.crafter.classgen :as cg]
             [nihilite.crafter.bytegen :as bg]
@@ -54,7 +54,7 @@
    This must stay total. install uses .installOn, so the matcher runs for
    every class the JVM loads from arming onward, and a throw here would
    put a stack trace on the host application's class-loading path. The
-   half-loaded-registry case that used to throw has its own fix --
+   half-loaded-registry case has its own fix --
    installer/preload-registry-read-side! requires registry.index before
    the builder is armed, rather than papering over it here.
 
@@ -101,9 +101,9 @@
    into a temporary jar, appends it, then closes and deletes it. A
    getResource lookup therefore fails with NoSuchFileException once the
    agent runs from the uberjar (no classpath entry exists at all) and
-   even on the classpath path it would re-read four files on every
-   weave. nihilite.crafter.bytegen/generated-class-bytes hands back the
-   exact bytes that were injected."
+   even on the classpath path it would re-read the advice class files on
+   every weave. nihilite.crafter.bytegen/generated-class-bytes hands back
+   the exact bytes that were injected."
   []
   (let [advice-names (keys advice/advice-classes)
         pairs (into {}
@@ -284,19 +284,19 @@
 (defn ensure-all!
   "Makes sure the two generated classes are loadable.
 
-   Both are AOT'd: `compile-clj` compiles this namespace, whose
+   They are AOT'd: `compile-clj` compiles this namespace, whose
    `(when *compile-files* (gen-all!))` writes them into target/classes, and
    the uberjar carries them. So in every supported deployment they are
    already on the classpath and this writes nothing at all.
 
-   It used to REGENERATE them here, into `target/classes` -- a RELATIVE
-   path, resolved against the working directory of whatever JVM mounted the
-   agent. That wrote two class files into the host application's directory
-   on every mount, and a JVM whose working directory was not writable could
-   not mount the agent at all: `Compiler/writeClassFile` threw an IOException
-   out of premain because *compile-path* did not exist, and the JVM aborted.
-   The classes were already there, so the generation was redundant and the
-   failure it caused was not.
+   The generated classes ship in the jar and are read from the classpath,
+   so nothing is written to `target/classes` at mount time: that path is
+   RELATIVE, resolved against the working directory of whatever JVM mounted
+   the agent. Writing there puts class files into the host application's
+   directory on every mount, and a JVM whose working directory is not
+   writable could not mount the agent at all: `Compiler/writeClassFile`
+   throws an IOException out of premain because *compile-path* does not
+   exist, and the JVM aborts.
 
    A class that really is missing is reported by name. This is the
    transformer the AgentBuilder installs; without it the agent cannot weave

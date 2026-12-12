@@ -2,15 +2,14 @@
   "Background worker thread that brings up Clojure-side state after the
    JVM has invoked premain/agentmain.
 
-   Equivalent to the deleted nihilite.agent.Worker Java class. Runs on
-   a dedicated thread started by nihilite.trainer.Agent.startWorkerOnce
-   so that the premain call can return to the JVM immediately without
-   blocking on Clojure runtime init.
+   Runs on a dedicated thread started by
+   nihilite.trainer.agent/start-worker-once so that the premain call can
+   return to the JVM immediately without blocking on Clojure runtime init.
 
    Note: avoids `(:require [clojure.java.api :as api])` because that
-   namespace ships only as `Clojure.class` (no .clj source) in clojure
-   1.12.x; requiring the namespace directly fails to find the source
-   file at runtime when the project is bundled into a fat jar."
+   namespace ships only as `Clojure.class` (no .clj source); requiring the
+   namespace directly fails to find the source file at runtime when the
+   project is bundled into a fat jar."
   (:import [java.util.logging Logger]
            [clojure.lang DynamicClassLoader Compiler])
   (:require [clojure.tools.logging :as log]
@@ -77,7 +76,7 @@
    Nothing here is caught. This runs before the dispatcher exists, so a
    swallowed failure leaves every :redefine hook wired to a method body that
    cannot reach its bridge: the method returns the stub default and nothing
-   reports it. That is the failure mode this namespace used to have."
+   reports it. That is the failure mode this namespace must not have."
   []
   (require-ns 'clojure.core)
   (require-ns 'nihilite.builder.registry)
@@ -110,7 +109,7 @@
    Not caught. The caller counts the worker-ready latch down in a finally, so a
    throw here surfaces as a stack trace without wedging premain -- which is the
    point: a worker that failed leaves the agent half installed, and swallowing
-   that is how the redefine dispatcher went missing for weeks."
+   that is how the redefine dispatcher goes missing."
   []
   (binding [*ns* (find-ns 'nihilite.trainer.worker)]
     (init-clojure)

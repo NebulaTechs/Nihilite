@@ -1,8 +1,8 @@
 (ns nihilite.trainer.advice
   "ByteBuddy advice entry points generated from Clojure via bytegen.
 
-   Four advice classes are produced at runtime by nihilite.crafter.bytegen
-   (no AOT, no gen-class): one per position -- :entry, :return, :throw and
+   The advice classes are produced at runtime by nihilite.crafter.bytegen
+   (no AOT, no gen-class), one per position -- :entry, :return, :throw and
    :redefine. Their names and the advice method each one binds the call
    site to live in `advice-classes` below, which is the single source of
    truth: the transformer and the installer both need them.
@@ -273,10 +273,10 @@
    The single source of truth. The transformer needs the class names to
    find the advice bytecode (advice-locator) and to wire the call site,
    and the installer needs them with their method names to preload the
-   advice handles. Three files used to carry their own copy of four string
-   literals, which is three chances to drift -- and a drift here does not
-   fail loudly: the advice class simply is not the one the transformer
-   wired, and the hook registers, reports a woven count, and never fires.
+   advice handles. A copy of these literals in each consumer is a chance to
+   drift, and a drift here does not fail loudly: the advice class simply is
+   not the one the transformer wired, so the hook registers, reports a woven
+   count, and never fires.
 
    The method names are resolved UP FRONT rather than at the call site
    because a bootstrap must not trigger class loading: loading a class
@@ -297,8 +297,8 @@
   (or (@loaded-advice-classes class-name)
       ;; :save-dir nil says "do not write the generated class to disk". The
       ;; bytes are kept in bytegen/generated-class-bytes and the transformer
-      ;; reads them from there, so the file on disk was never the source of
-      ;; truth -- and writing it meant writing into the working directory of
+      ;; reads them from there, so a file on disk is never the source of
+      ;; truth -- and writing one means writing into the working directory of
       ;; the JVM that mounted the agent.
       (let [loaded (bg/define-class! (assoc spec :name class-name
                                              :instrumentation inst
@@ -319,7 +319,7 @@
   (ensure-class! (advice-class-name :redefine) redefine-spec inst))
 
 (defn ensure-all!
-  "Generates all four advice classes into the system classloader.
+  "Generates every advice class into the system classloader.
    The 0-arg form resolves Instrumentation from the agent (premain/agentmain
    or a dynamically-attached ByteBuddyAgent). The 1-arg form accepts an
    explicit Instrumentation from the caller (e.g. the driver)."
