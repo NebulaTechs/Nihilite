@@ -21,13 +21,12 @@
      refuse it -- the caller gets a stack trace instead of a kind, and
      the check the author wrote for that case never ran.
 
-   The last rule is not hypothetical. The registry used to compute
-   :internal-class and :arity in the same let that read the spec, so a
-   spec with no :target-internal or a non-numeric :arity died on a
-   NullPointerException or a ClassCastException before the validation
-   branch that was written for it could run. Those two branches were
-   dead code: :nihilite/missing-target and :nihilite/bad-arity could
-   never be produced from a spec that reached them."
+   The last rule is not hypothetical. Computing :internal-class and :arity
+   in the same let that reads the spec kills a spec with no
+   :target-internal or a non-numeric :arity on a NullPointerException or a
+   ClassCastException before the validation branch written for it can run:
+   :nihilite/missing-target and :nihilite/bad-arity are unreachable from a
+   spec that reaches them."
   (:require [clojure.test :refer [are deftest is testing use-fixtures]]
             [nihilite.builder.registry :as reg]
             [nihilite.test.fixtures :as fx]))
@@ -110,9 +109,8 @@
 (deftest a-non-numeric-arity-is-rejected-as-a-bad-arity
   ;; :arity is checked with (not (integer? arity)), so a string or a
   ;; keyword is meant to be refused with :nihilite/bad-arity. Computing
-  ;; the arity with (int arity) before that check turned the refusal into
-  ;; a ClassCastException, and the branch the author wrote for it could
-  ;; not run.
+  ;; the arity with (int arity) before that check turns the refusal into
+  ;; a ClassCastException, and the branch written for it cannot run.
   (doseq [bad ["2" "abc" :two]]
     (testing (pr-str bad)
       (let [t (reject! (spec {:arity bad}))]
@@ -132,8 +130,8 @@
 (deftest a-missing-target-is-rejected-as-a-missing-target
   ;; The same shape of bug as the arity one: :internal-class is derived
   ;; from the target by a String.replace, and deriving it before the
-  ;; target was known to be there meant a spec with no :target-internal
-  ;; died on a NullPointerException instead of reaching the
+  ;; target is known to be there kills a spec with no :target-internal
+  ;; on a NullPointerException instead of reaching the
   ;; :nihilite/missing-target branch written for it.
   (let [t (reject! (spec {:target-internal nil}))]
     (is (instance? clojure.lang.ExceptionInfo t)
@@ -141,17 +139,17 @@
     (is (= :nihilite/missing-target (kind-of t)))))
 
 (deftest a-blank-target-is-rejected-as-a-missing-target
-  ;; An empty target is the same absence spelled differently, and it was
-  ;; already refused -- but with the same kind as an absent one, so the
-  ;; two are told apart the same way.
+  ;; An empty target is the same absence spelled differently, and it is
+  ;; refused with the same kind as an absent one, so the two are told
+  ;; apart the same way.
   (is (= :nihilite/missing-target
          (kind-of (reject! (spec {:target-internal ""}))))))
 
 (deftest a-numeric-target-is-rejected-as-a-bad-target
   ;; A number is not a class name. The registry reads the target as a
-  ;; string, so 42 used to become the target "42" and was accepted --
-  ;; and then matched nothing, ever, which is the "registers but never
-  ;; fires" mode the whole validation layer exists to prevent.
+  ;; string, so 42 becomes the target "42" and is accepted -- and then
+  ;; matches nothing, ever, which is the "registers but never fires" mode
+  ;; the whole validation layer exists to prevent.
   (is (= :nihilite/bad-target
          (kind-of (reject! (spec {:target-internal 42}))))))
 

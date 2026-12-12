@@ -77,13 +77,13 @@
          :bridge (fn [ctx] ((:cancel! ctx) true) nil)))
 
 (deftest status-cancelled-tracks-real-cancels
-  ;; :cancelled was reported by install-status! and documented as "how many
-  ;; times the advice short-circuited", but nothing ever incremented it: no
-  ;; bump-cancelled! existed, so the field was structurally 0. The two tests
-  ;; above could not catch that -- one asserts the key is present, the other
-  ;; that it is zero for an id that was never installed, and a counter pinned
-  ;; at zero passes both. A cancel that leaves :cancelled at 0 is also
-  ;; indistinguishable from a :cancel hook that never ran.
+  ;; :cancelled is reported by install-status! and documented as "how many
+  ;; times the advice short-circuited", so it has to move when a cancel
+  ;; fires. A counter with no bump-cancelled! behind it is structurally 0.
+  ;; The tests above cannot catch that -- one asserts the key is present,
+  ;; the other that it is zero for an id that was never installed, and a
+  ;; counter pinned at zero passes both. A cancel that leaves :cancelled at
+  ;; 0 is also indistinguishable from a :cancel hook that never ran.
   (api/install! (cancelling-spec "status-cancelled"))
   (is (zero? (:cancelled (reg/install-status! "status-cancelled"))))
   (dispatch/dispatch-for-spec "status-cancelled" nil (object-array 0))
@@ -128,12 +128,12 @@
          :bridge (fn [_] (throw (ex-info "bridge boom" {})))))
 
 (deftest status-modified-tracks-real-modifies
-  ;; :modified stood where :cancelled did. install-status! reported it and
-  ;; registry/install-status!'s docstring counted it as the number of times a
-  ;; :modify changed a return value, but this namespace only ever asserted
-  ;; (contains? s :modified) -- which a counter pinned at zero passes. The
-  ;; :cancelled tests above exist because that is exactly how it hid; the
-  ;; same argument applies here, and :modified did not get them.
+  ;; :modified is reported by install-status! and documented by
+  ;; registry/install-status! as the number of times a :modify changed a
+  ;; return value, so it has to move when a modify fires. Asserting only
+  ;; (contains? s :modified) cannot catch that -- a counter pinned at zero
+  ;; passes it. The :cancelled tests above exist for exactly this reason,
+  ;; and :modified needs the same coverage.
   (api/install! (modifying-spec "status-modified"))
   (is (zero? (:modified (reg/install-status! "status-modified"))))
   (is (= 42 (dispatch/dispatch-return-for-spec "status-modified"
@@ -146,11 +146,12 @@
 (deftest status-modified-belongs-to-the-hook-that-modified
   ;; Two :return hooks on one method: an observer and a :modify.
   ;;
-  ;; The :modified counter used to be bumped on the id the dispatch was
-  ;; CALLED with -- the first spec registered for that method and position --
-  ;; so the observer reported :modified 1 and the hook that actually replaced
-  ;; the value reported 0. The single-spec test above could not see it: with
-  ;; one spec the call-site id and the modifying id are the same id.
+  ;; The :modified counter belongs to the id of the hook that actually
+  ;; replaced the value. Bumping it on the id the dispatch was CALLED with
+  ;; -- the first spec registered for that method and position -- credits
+  ;; the observer with the modify and leaves the modifying hook at 0. The
+  ;; single-spec test above cannot see that: with one spec the call-site id
+  ;; and the modifying id are the same id.
   (api/install! (assoc (entry-spec "status-mod-observer") :position :return))
   (api/install! (modifying-spec "status-mod-writer"))
   (is (= 42 (dispatch/dispatch-return-for-spec "status-mod-observer"
@@ -197,8 +198,7 @@
   ;; it, logs at ERROR, counts it and returns ::no-return, so one broken
   ;; observer cannot take down the method being observed. That is a deliberate
   ;; choice, and this pins both halves of it -- the count moves, and the call
-  ;; returns normally. An earlier version of this test asserted the exception
-  ;; propagated and failed, which is what surfaced the swallowing.
+  ;; returns normally.
   (api/install! (throwing-spec "status-throws"))
   (is (zero? (:exceptions (reg/install-status! "status-throws"))))
   (is (nil? (dispatch/dispatch-for-spec "status-throws" nil (object-array 0)))
