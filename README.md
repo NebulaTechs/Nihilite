@@ -146,7 +146,7 @@ rewriting, not execution; check `:fired` only after calling the target.
 ## Limits
 
 A hook is unsafe when the advice machinery itself needs the hooked method.
-Measured outcomes on JDK 27.0.1.1 include:
+Measured outcomes on JDK 27 include:
 
 | Target | Outcome |
 | --- | --- |

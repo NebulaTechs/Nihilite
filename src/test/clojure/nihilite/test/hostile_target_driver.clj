@@ -3,12 +3,10 @@
    one at a time, and record what actually happens.
 
    Every other driver picks targets that are known to be safe. That leaves the
-   interesting question open: where is the edge? The project used to carry a
-   hand-written blacklist (FileInputStream.read, ClassLoader.loadClass,
-   ZipFile/Inflater, String.*, Object.equals/hashCode) plus a note that
-   hooking those overflows the stack. Both were measured under an older
-   dispatch path, and one of them (FileInputStream.read) turned out to be
-   fine, so the list could not be trusted.
+   interesting question open: where is the edge? A hand-written blacklist
+   cannot answer it: the entries were measured under a different dispatch
+   path, and one of them (FileInputStream.read) turned out to be fine, so
+   the list could not be trusted.
 
    So this driver does not encode a list of what must work. It walks a table
    of hostile targets, and for each one:
@@ -25,25 +23,10 @@
    normal way to use it is one target per JVM via HOSTILE_TARGET_INDEX, and the
    last HOSTILE_BEGIN line names whatever killed it.
 
-   The latest relevant measurements on JDK 27.0.1.1 use hammers that invoke
-   the exact target method, rather than a more specific override:
-
-     FileOutputStream.write([BII)V      fires, nested 0
-     FileInputStream.read([BII)I        classpath-dependent; see
-                                        docs/hook-limits.md
-     Object.hashCode()I                 registers, woven 1, never fires;
-                                        java.lang.Object.hashCode is native
-     ZipFile.getEntry(String)           registers, woven 1, fires once on a
-                                        real ZIP entry
-     String.length()I                   StackOverflowError
-     String.hashCode()I                 StackOverflowError before the advice
-                                        body is entered
-     Object.equals(Object)              StackOverflowError before the advice
-                                        body is entered
-
-   The older JDK 25 characterisation also measured StringBuilder.append as a
-   JVM assertion failure followed by StackOverflowError, ClassLoader.loadClass
-   as a ClassCircularityError at install time, and did not exercise Inflater.
+   The hammers invoke the exact target method, rather than a more specific
+   override: a hammer that reaches a different method measures the wrong
+   thing. The measured outcome of every target is recorded in
+   docs/hook-limits.md, which is the single source for that table.
 
    The unsafe set is not one failure mode. String.hashCode closes its cycle in
    the JVM while it links a method-handle constant: MemberName.hashCode hashes

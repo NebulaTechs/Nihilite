@@ -26,8 +26,8 @@ method on a real archive, it installs and fires.
 ## Phase 0 measurement: where the cycle actually closes
 
 The previous account attributed the overflow to the advice stub resolving its
-forwarder var by name, then to the indy linking map. A JDK 27 JFR capture on
-JDK 27.0.1.1 rules both out as the direct cause for `String.hashCode`:
+forwarder var by name, then to the indy linking map. A JDK 27 JFR capture
+rules both out as the direct cause for `String.hashCode`:
 
 - The recording contains 1,177 execution samples and 53 Java error events.
   None contains `HookAdvice.onEntry`, `hk_onEntry`, `lookup_spec`, or
@@ -85,7 +85,7 @@ than a nearby hash operation.
 
 ## Measured boundary
 
-JDK 27.0.1.1 for the corrected exact-target hammers; each target through the
+JDK 27 for the corrected exact-target hammers; each target through the
 production `install!` path in its own JVM:
 
 ```sh
@@ -130,14 +130,14 @@ targets that defeat the machinery, that one for targets that survive it.
 a woven count and nothing throws, so every driver asserts a real firing rather
 than a successful install whenever the target has a Java method body. The
 `Object.hashCode` row is the explicit exception: it is a native method. The
-earlier `ZipFile.getEntry` "never fires" row was a harness mismatch — it opened
-and closed an archive without ever calling `getEntry`.
+`ZipFile.getEntry` hammer has to call `getEntry` on a real entry — opening and
+closing an archive without ever calling it would leave the row silent.
 
-One route to it is now closed. The `:descriptor` decides which loaded method a
-hook matches — ByteBuddy matches on it and `nihilite.builder.registry.index` keys its
-buckets by it — so a descriptor that is not a valid JVM method descriptor used
-to register successfully and then match nothing. `install!` now rejects one
-with `:nihilite/bad-descriptor`, checked at install time rather than left to
+The `:descriptor` decides which loaded method a hook matches — ByteBuddy
+matches on it and `nihilite.builder.registry.index` keys its buckets by it —
+so a descriptor that is not a valid JVM method descriptor would register
+successfully and then match nothing. `install!` rejects one with
+`:nihilite/bad-descriptor`, checked at install time rather than left to
 surface as silence. The targets measured above all had correct descriptors; the
 untestable ones (a method that cannot be hooked) still cannot.
 
