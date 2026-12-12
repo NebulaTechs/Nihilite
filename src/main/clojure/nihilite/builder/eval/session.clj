@@ -5,14 +5,14 @@
    A session is the unit of evaluation, not a single call, because a REPL needs
    somewhere to keep a namespace and a last value between forms.
 
-   Four invariants hold this open for true streaming later, without having to
+   These invariants hold this open for true streaming later, without having to
    change how evaluation works:
 
    1. Output goes through one function, `emit!`. When streaming arrives it
       becomes another sink inside `emit!`, and nothing else moves.
    2. Every chunk lands in ONE ordered log tagged with :stream, so the
-      interleaving of out and err is recorded rather than reconstructed. Two
-      separate buffers would lose the order permanently.
+      interleaving of out and err is recorded rather than reconstructed.
+      Separate buffers would lose the order permanently.
    3. Each chunk carries a monotonic :seq, so a read can take a cursor and a
       consumer can read incrementally. The counter behind :seq counts output
       events and nothing else -- eval ids come off their own counter -- so the
@@ -21,17 +21,14 @@
       reason an interrupt can exist, and it cannot be recovered once dropped,
       so it is kept from the start.
 
-   Invariants 1-3 are about the output machinery, which is why they live here
-   rather than in the API namespace. The API's own rationale is in
-   nihilite.builder.eval.
+   The output invariants live here rather than in the API namespace. The API's
+   own rationale is in nihilite.builder.eval.
 
    The read side is here too: snapshot, stream-text and await-settled. They
-   are the three questions a caller asks of a session -- what does it hold,
-   what was written to one of its streams, and has it finished -- and all
-   three were written twice: once here for the eval protocol and once in
-   nihilite.builder.boot, which reads the same session for the init script.
-   Two copies of the read side meant two copies of the polling loop, and the
-   copies had drifted: one slept 20ms between polls and the other 10ms."
+   answer what a session holds, what was written to one of its streams, and
+   whether it has finished. Keeping them here lets the eval protocol and
+   nihilite.builder.boot share one polling loop instead of maintaining separate
+   ones."
   (:import [java.io Writer]
            [java.util.concurrent LinkedBlockingQueue]
            [java.util.concurrent.atomic AtomicLong]))
@@ -165,17 +162,16 @@
    asks the running eval to stop but leaves the session usable, while a close
    ends it. The session's :closed? flag says which one it was.
 
-   Letting the exception escape instead was wrong twice over. It killed the
-   thread on an ordinary interrupt, so a session could never serve another
-   eval -- the promise in docs/eval-protocol.md (the thread itself survives
-   and serves the next eval) was not true. And the JVM's default handler for
-   an uncaught exception writes `Exception in thread \"...\" ` to stderr
-   WITHOUT a trailing newline before the stack trace, so any other output
-   written in that window was concatenated onto that same line. In a JVM whose
-   stdout and stderr share a pipe that is one line, not two, and a driver
-   matching markers per line then failed to see a marker that had been
-   printed. Measured: the init-done marker arrived as
-   `Exception in thread \"nihilite-eval-s1\" nihilite:init-done`.
+   Letting the exception escape kills the thread on an ordinary interrupt, so
+   a session cannot serve another eval -- violating the promise in
+   docs/eval-protocol.md that the thread survives and serves the next eval. The
+   JVM's default handler for an uncaught exception also writes `Exception in
+   thread \"...\" ` to stderr WITHOUT a trailing newline before the stack trace,
+   so any other output written in that window is concatenated onto the same
+   line. In a JVM whose stdout and stderr share a pipe that is one line, not
+   two, and a driver matching markers per line cannot see a marker printed in
+   that window. The init-done marker then arrives as `Exception in thread
+   \"nihilite-eval-s1\" nihilite:init-done`.
 
    Nothing else ends the thread: an eval that ignores interrupts keeps
    running, and the loop stays behind it. That is honest -- a tight
@@ -216,13 +212,11 @@
               (run-eval! s (:code task))
               ;; Mark the next queued eval as the running one, rather than
               ;; clearing :running and letting start-eval! set it. Clearing
-              ;; was wrong the moment a second eval was submitted while the
-              ;; first was executing: this thread finished the first, nil'd
-              ;; the atom, and the second -- already taken off the queue, so
-              ;; queue.size was 0 too -- was invisible to running?. Measured:
-              ;; eval "(+ 1 1)" then "(Thread/sleep 600)" reported
-              ;; :running? false for the whole 600ms, so a caller waiting on
-              ;; it was told the work was done while it was still running.
+              ;; hides a second eval submitted while the first is executing:
+              ;; this thread finishes the first, nils the atom, and the second
+              ;; -- already taken off the queue, so queue.size is 0 too -- is
+              ;; invisible to running?. A caller waiting on the queued eval is
+              ;; then told the work is done while it is still running.
               (let [next (.peek q)]
                 (reset! (:running s) (some-> next :eid)))
               (recur))))))))
@@ -334,7 +328,7 @@
    the caller is told. The caller stops polling and never sees the output it
    was waiting for. Measured: with the log read first, a poll that landed in
    that window reported :running? false with an empty :events, and the
-   session's own cursor test failed on JDK 25 about once in 2000 polls.
+   session's cursor test failed.
 
    The other side of that trade is that a snapshot can report an eval as
    still running when it finished a moment ago. That costs one more poll.
@@ -387,8 +381,8 @@
 (def ^:private poll-interval-ms
   "How long a poll waits between reads of a session's state.
 
-   The polling loop existed twice and the copies had drifted -- one waited
-   20ms and the other 10ms. One value now."
+   The eval protocol and init script share this interval so their polling
+   loops cannot drift."
   10)
 
 (defn await-settled
