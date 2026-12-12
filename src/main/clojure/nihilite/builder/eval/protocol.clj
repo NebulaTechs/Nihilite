@@ -49,13 +49,18 @@
 
    The two directions are symmetric: a socket can carry the code in and the
    reply out. The socket form for the code is not a nicety. The attach
-   protocol allows at most 1024 characters in one request argument on JDK 11
-   through 21 -- AttachOperation::arg_length_max, checked by the target in
-   AttachOperation::RequestReader::read_request -- and the JDK drops an
-   oversized request without a word, so the attaching side sees only a
-   Premature EOF. Code that travels over a socket keeps the request's size
-   independent of the code's size, and a socket exists on every platform the
-   JVM runs on, Android included, so nothing has to be written to shared
+   protocol caps the request, and the cap depends on the protocol version the
+   target JVM speaks, not on the attacher's JDK. A v1 target accepts exactly
+   three request arguments, each up to 1024 bytes
+   (AttachOperation::arg_length_max, checked by the target in
+   AttachOperation::RequestReader::read_request), and the client folds the
+   agent path and the options into one of them, so the options get
+   1024 - len(agentPath) - 1 bytes to spend. A v2 target accepts any number
+   of arguments of any length, with the whole request capped at 256KB. The
+   JDK drops an oversized request without a word, so the attaching side sees
+   only a Premature EOF. Code that travels over a socket keeps the request's
+   size independent of the code's size, and a socket exists on every platform
+   the JVM runs on, Android included, so nothing has to be written to shared
    storage first."
   (:require [clojure.string :as str]
             [clojure.tools.logging :as log]
@@ -136,8 +141,8 @@
    can check it is talking to the agent that answered its request, and then
    reads until the attacher closes its half of the connection. The size of
    the code is bounded by nothing but the socket, which is the whole point:
-   the attach argument it arrived in has a hard 1024-character limit on JDK
-   11 through 21."
+   the attach argument it arrived in is capped at 1024 bytes on a v1 target
+   and at 256KB per request on a v2 one."
   [{:keys [host port token]}]
   (with-open [sock (Socket.)]
     (.connect sock (InetSocketAddress. ^String host (int port)) 5000)

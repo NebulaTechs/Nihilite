@@ -26,14 +26,29 @@ The two halves are independent. A request may carry the code inline and the
 reply over a socket, or the code over a socket and the reply discarded, or both
 over sockets.
 
-The socket form for the code is not a nicety. The attach protocol caps one
-request argument at 1024 characters on JDK 11 through 21
-(`AttachOperation::arg_length_max`, checked by the target in
-`AttachOperation::RequestReader::read_request`), and the JDK drops an oversized
-request without a word, so the attaching side sees only a `Premature EOF`. Code
-that travels over a socket keeps the request's size independent of the code's
-size, and a socket exists on every platform the JVM runs on, so nothing has to
-be written to shared storage first.
+The socket form for the code is not a nicety. The JDK's attach protocol caps
+the request, and the cap depends on the protocol version the *target* JVM
+speaks, not on the attacher's JDK:
+
+| target protocol | request shape | limit |
+| --- | --- | --- |
+| v1 | exactly 3 arguments | 1024 bytes each (`AttachOperation::arg_length_max`) |
+| v2 | any number of arguments | 256KB for the whole request |
+
+`loadAgent` folds the agent path and the options into one v1 argument
+(`agentPath=options`), so on a v1 target the options get
+`1024 - len(agentPath) - 1` bytes to spend. The target checks the length
+itself, in `AttachOperation::RequestReader::read_request`, and drops an
+oversized request without a word, so the attaching side sees only a
+`Premature EOF`.
+
+v2 arrived on Windows in JDK 24 and on Linux, macOS and AIX in JDK 25. A
+client asks the target with `getversion` and falls back to v1 when the target
+does not answer; `jdk.attach.compat` forces v1.
+
+Code that travels over a socket keeps the request's size independent of the
+code's size, and a socket exists on every platform the JVM runs on, so nothing
+has to be written to shared storage first.
 
 The inline form stays for short code, where the whole request is one line of
 the attacher.
