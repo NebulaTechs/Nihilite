@@ -2,8 +2,7 @@
   "Startup work that is not the transformer: run the init script, and serve
    an eval request that arrived on the agent args.
 
-   This namespace used to own an embedded server and its middleware stack.
-   Both are gone. Nihilite opens no port; a process that wants to evaluate
+   Nihilite opens no port; a process that wants to evaluate
    code in an attached JVM sends an eval request (see
    nihilite.builder.eval.protocol), and a process that wants a full control plane
    starts one in its own init script."
@@ -32,9 +31,8 @@
 
    The property names a FORM rather than a file, matching every other knob in
    this project; a path works too because (load-file \"...\") is a form.
-   There is deliberately no default form any more: the old default was
-   (require 'clojure.repl), which only existed so a client connecting to the
-   deleted server would have familiar bindings.
+   There is deliberately no default form: the property is optional, and an
+   absent property runs no form.
 
    Output is echoed to stdout as it happens rather than swallowed into the
    session. A script that installs a hook and prints a marker is debugging,
@@ -77,7 +75,7 @@
   "Runs the init script and then serves an eval request from the agent args.
 
    Args that are not an eval request are left alone, so an existing
-   -javaagent or -jar invocation behaves exactly as it did. Returns the eval
+   -javaagent or -jar invocation proceeds normally. Returns the eval
    reply when one was served, nil otherwise."
   [args]
   (let [init-ok? (eval-init!)]

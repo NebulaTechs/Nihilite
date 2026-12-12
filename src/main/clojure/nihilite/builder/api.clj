@@ -2,9 +2,10 @@
   "Public facade over nihilite.builder.registry — the verbs a user actually
    reaches for at the REPL or in a script.
 
-   The public surface is ten verbs: `install!`, `uninstall!`, `lookup`,
-   `install-status!`, `list-specs`, `swap-bridge!`, `register-action!`,
-   `registered-actions`, `unregister-action!`, and `capability-report`.
+   The public surface consists of these verbs: `install!`, `uninstall!`,
+   `lookup`, `install-status!`, `list-specs`, `swap-bridge!`,
+   `register-action!`, `registered-actions`, `unregister-action!`, and
+   `capability-report`.
    They are intentionally
    thin: every function delegates straight to `nihilite.builder.registry`, so
    contract guarantees (id-keyed uniqueness, target/method indexing, atomic
@@ -79,8 +80,7 @@
 
    `:action :modify` is valid only with `:position :return`. An `:entry`
    spec is rejected with `:nihilite/modify-requires-return`; `:throw` and
-   `:redefine` keep their existing rejections,
-   `:nihilite/invalid-action-on-throw` and
+   `:redefine` are rejected with `:nihilite/invalid-action-on-throw` and
    `:nihilite/invalid-action-on-redefine`.
 
    For `:position :redefine`, `install!` uses a fixed 5000 ms timeout while
@@ -227,7 +227,7 @@
   (reg/register-action! action-key))
 
 (defn registered-actions
-  "Every action keyword `install!` will accept: the four built-ins plus
+  "Every action keyword `install!` will accept: every built-in plus
    whatever `register-action!` has added, as a set."
   []
   (reg/registered-actions))

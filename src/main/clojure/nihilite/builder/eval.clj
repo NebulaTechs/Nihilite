@@ -8,7 +8,7 @@
    Sessions are the unit, not single calls, because a REPL needs somewhere to
    keep its namespace and its last value between forms. The machinery behind
    one -- its output log, its cursor, the thread an interrupt needs -- is in
-   nihilite.builder.eval.session, along with the four invariants that keep streaming a
+   nihilite.builder.eval.session, along with the invariants that keep streaming a
    later addition rather than a redesign.
 
    What streaming cannot become: push rather than poll needs a channel the
