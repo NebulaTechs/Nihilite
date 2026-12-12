@@ -92,7 +92,7 @@ production `install!` path in its own JVM:
 clojure -T:build hostile-target-driver                # all of them
 HOSTILE_TARGET_INDEX=3 clojure -T:build hostile-target-driver
 HOSTILE_TARGET_INDEX=-1 clojure -T:build hostile-target-driver   # backwards
-clojure -T:build hostile-safe-driver                  # the three that cannot SOE
+clojure -T:build hostile-safe-driver                  # the targets tagged :check
 ```
 
 The index is an environment variable, not an argument: `clojure -T:build`
@@ -100,10 +100,10 @@ does not forward positional arguments to the task. The last `HOSTILE_BEGIN`
 line in the log names whichever target killed the JVM.
 
 `hostile-safe-driver` runs the same table in `HOSTILE_MODE=safe`, which keeps
-only the three targets that cannot overflow the stack and asserts on them. It
+only the targets tagged `:check` and asserts on them. It
 is the form `check` runs. It asserts that installing on each neither throws nor
 reports an empty woven count, and that `FileOutputStream.write` and the
-corrected `ZipFile.getEntry` hammer really fire. It deliberately does **not**
+`ZipFile.getEntry` hammer really fire. It deliberately does **not**
 assert that `Object.hashCode` fires: `java.lang.Object.hashCode` is native and
 has no Java method body for entry advice to enter.
 

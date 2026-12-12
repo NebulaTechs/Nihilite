@@ -563,7 +563,7 @@
     :doc "The part of the hostile-target table that can be a gate.
 
     The full table cannot be: several targets overflow the stack on purpose and
-    a JVM that dies ends the run. The three targets tagged :check in
+    a JVM that dies ends the run. The targets tagged :check in
     hostile_target_driver.clj do not, and they cover the property that actually
     broke silently before -- that installing a hook on a bootstrap-loader
     class neither throws nor reports an empty woven count -- plus the two
@@ -571,9 +571,9 @@
 
     Object.hashCode keeps only the installation assertion because
     java.lang.Object.hashCode is native and has no Java method body to enter.
-    FileOutputStream.write and the corrected ZipFile.getEntry hammer must
-    both fire; the earlier ZipFile row was a harness mismatch that opened an
-    archive without calling getEntry.
+    FileOutputStream.write and the ZipFile.getEntry hammer must both fire;
+    the ZipFile hammer has to call getEntry on a real entry, because opening
+    the archive alone never reaches the hooked method.
 
     One JVM for the whole subset, driven by HOSTILE_MODE=safe."
    }

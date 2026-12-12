@@ -56,7 +56,7 @@ test.
 | `capability-driver` | the capability report tells the truth about a JVM that has an agent: it says the agent is armed, names the entry point, agrees with the Instrumentation on redefine and retransform, is read-only, and resolves no class |
 | `uninstall-race-driver` | the window between a spec leaving the registry and the retransform that removes its advice: a call already inside the advice still runs the old bridge, and because the counter record was removed first that fire is invisible to `:fired`; a call that arrives during the window finds no spec and is skipped |
 | `multi-hook-fanout-driver` | one woven call site reaches every hook on the method, in install order; `:cancel` ends the walk *and* skips the host body, `:subscriber` does neither |
-| `hostile-safe-driver` | the three bootstrap-loader targets from the limits table that do not overflow the stack: installing on one neither throws nor reports an empty woven count, and the one documented as working really fires |
+| `hostile-safe-driver` | the bootstrap-loader targets from the limits table that do not overflow the stack: installing on one neither throws nor reports an empty woven count, and the one documented as working really fires |
 
 ```sh
 clojure -T:build clojure-contract-test   # prints its own pass/fail/error summary
@@ -135,10 +135,10 @@ purpose, and it is deliberately not part of `check`. Use
 stack ends the run, and the rest of the table goes unmeasured with it.
 
 `check` runs `hostile-safe-driver` instead: the same driver in `HOSTILE_MODE=safe`,
-which narrows the table to the three targets that cannot kill the JVM and turns
-the assertions on. It deliberately does *not* assert that `Object.hashCode` and
-`ZipFile.getEntry` stay silent — they register and never fire today, and pinning
-that would freeze the bug rather than measure the boundary, so a future fix still
+which narrows the table to the targets tagged `:check` and turns the assertions
+on. It deliberately does *not* assert that `Object.hashCode` stays silent — it
+registers and never fires, because the target is native, and pinning that
+would freeze the boundary rather than measure it, so a future fix still
 passes. What it does assert is that installing on a bootstrap-loader class
 neither throws nor reports an empty woven count, which is the failure that had
 no signal at all before.
