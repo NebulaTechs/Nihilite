@@ -282,11 +282,9 @@
     ;; swap-bridge
     ;;
     ;; The two bridges must be distinguishable through something the CALL can
-    ;; observe, not through a counter they both bump. An earlier version of
-    ;; this section swapped in a handler that also did (swap! entered inc) and
-    ;; asserted the counter went up by one -- which is exactly what the ORIGINAL
-    ;; bridge would have done too, so the assertion passed whether or not the
-    ;; swap reached the woven call site at all. The observable is
+    ;; observe, not through a counter they both bump. A swapped handler that
+    ;; also bumps the same counter would make the assertion pass whether or
+    ;; not the swap reached the woven call site at all. The observable is
     ;; install-status!'s per-spec :fired counter, and each spec gets its own.
     (let [entered-before  @entered
           fired-before    (:fired (reg/install-status! "driver-entry"))

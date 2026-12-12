@@ -5,8 +5,8 @@
    ClassFileTransformer, which proves the mechanism. This driver goes through
    the real path instead: Agent.premain, then registry/install!, so what it
    asserts is what a user gets. It is the acceptance gate for the invokedynamic
-   switch — under the old app-loader-only rule a hook on a java.* method
-   registered, reported a woven count, and never fired.
+   switch: a hook on a java.* method that the app loader alone cannot see
+   would register, report a woven count, and never fire.
 
    All four positions are exercised, because \"the advice fired\" and \"each
    position survived the switch\" are separate claims.
@@ -22,8 +22,8 @@
 
    The last section hooks java.io.FileInputStream.read on purpose: that is the
    class loading path, and it is where a reentrancy guard earns its keep. It
-   was avoided here until the guard's behaviour on it was measured rather than
-   assumed."
+   is included here because the guard's behaviour on it has been measured
+   rather than assumed."
   (:require [nihilite.builder.registry :as reg])
   (:import [net.bytebuddy.agent ByteBuddyAgent]
            [java.util BitSet])
@@ -75,12 +75,12 @@
     (.setAccessible premain true)
     (.invoke premain nil (object-array [nil inst]))
     ;; The :redefine advice dispatches through redefine-dispatcher-ref, which
-    ;; the worker installs on its own thread. This driver used to install it
-    ;; again right here, which masked a real failure: the worker lost a require
-    ;; race, never installed it, and the driver quietly supplied the missing
-    ;; piece -- so the one thing this driver exists to prove was the thing it
-    ;; was papering over. Wait for the worker's install instead of supplying
-    ;; it; the :redefine assertion below is then a real gate.
+    ;; the worker installs on its own thread. Installing it here as well would
+    ;; mask a real failure: the worker lost a require race, never installed
+    ;; it, and the driver would quietly supply the missing piece -- so the one
+    ;; thing this driver exists to prove would be the thing it papers over.
+    ;; Wait for the worker's install instead of supplying it; the :redefine
+    ;; assertion below is then a real gate.
     (let [deadline (+ (System/currentTimeMillis) 30000)
           ready?  (fn []
                     (let [v (clojure.lang.RT/var "nihilite.builder.registry"

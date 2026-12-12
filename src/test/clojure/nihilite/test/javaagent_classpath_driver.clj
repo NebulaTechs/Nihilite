@@ -16,31 +16,18 @@
        `AgentBuilder onError`
      - the child's WORKING DIRECTORY was left untouched. It runs in a
        fresh temp directory, and the agent must not write a single file
-       into it: the six classes it generates at mount time are kept in
-       memory and read from there, so the `target/classes` directory it
-       used to save them into -- a relative path, resolved against the
-       application's own directory -- was never needed. A JVM whose
-       working directory is not writable could not mount the agent at all.
+       into it: the classes it generates at mount time are kept in
+       memory and read from there, so no directory on disk is needed at
+       all. A JVM whose working directory is not writable must still be
+       able to mount the agent.
 
-   The jar-smoke path no longer waits on a server binding, because there is no
+   The jar-smoke path waits on no server binding, because there is no
    server: `java -jar` runs the init script and returns, so the child's output
    is read to EOF and then asserted on. That also makes the gate stronger --
-   it now proves init ran on the Main-Class path with no socket in sight.
+   it proves init ran on the Main-Class path with no socket in sight.
 
    `observer threw` is the signature of a hook whose bridge never completed,
    so it is a failure marker rather than something a human has to notice.
-
-   THE IN-PROCESS PROBES THIS DRIVER USED TO CARRY ARE GONE. It had three:
-   the system classloader is a URLClassLoader, a worker-equivalent thread
-   can require registry + dispatch + eval concurrently with the main thread
-   doing the same, and an eval request round-trips through the real protocol
-   code. None of them ever ran: build.clj passes `spawn-jar-smoke` as the
-   first argument, so -main took that branch and the probes were
-   unreachable from `check` and from every build task. Dead coverage reads
-   like live coverage in the file, and the two things they claimed to prove
-   are covered elsewhere: the eval protocol over a socket by
-   eval-attach-driver, and the worker/dispatcher require race by
-   prod-bootstrap-driver.
 
    Invoked from build.clj as `java nihilite.test.javaagentClasspathDriver`."
   (:require [clojure.java.io :as io]
@@ -133,15 +120,14 @@
 (defn- agent-written-directories
   "What the agent left behind in the working directory it was mounted in.
 
-   The agent generates six classes at mount time and used to save them to
-   `target/classes` -- a RELATIVE path, so it resolved against the working
-   directory of whatever JVM mounted it. That put six .class files into the
-   host application's directory on every mount, and a JVM whose working
-   directory was not writable could not mount the agent at all: ByteBuddy's
-   saveIn threw out of premain and the JVM aborted with exit 134.
-
-   The bytes are kept in memory (bytegen/generated-class-bytes) and the
-   transformer reads them from there, so nothing on disk was ever needed."
+   The agent generates its classes at mount time and keeps their bytes in
+   memory (bytegen/generated-class-bytes); the transformer reads them from
+   there. Writing them to a RELATIVE path such as `target/classes` would
+   resolve against the working directory of whatever JVM mounted it, which
+   puts .class files into the host application's directory on every mount,
+   and a JVM whose working directory is not writable could not mount the
+   agent at all: ByteBuddy's saveIn throws out of premain and the JVM
+   aborts with exit 134."
   [^File work-dir]
   (let [target (io/file work-dir "target")]
     (when (.exists target)
@@ -166,7 +152,7 @@
         ;; the agent entry points get one: java -jar reaches Main-Class, which
         ;; is handed nil, so nothing is ever woven and every hook sits at
         ;; :pending? true. -javaagent is also the deployment this project
-        ;; documents, and the one where -Dnihilite.init used to be dead.
+        ;; documents, and the one where -Dnihilite.init is honoured.
         cmd (vec (concat ["java"
                           "-Djdk.attach.allowAttachSelf=true"
                           "-Dnet.bytebuddy.safe=false"]

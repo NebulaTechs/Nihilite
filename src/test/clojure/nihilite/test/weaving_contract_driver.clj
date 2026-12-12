@@ -146,9 +146,9 @@
 
     ;; Phase 2 -- the uninstall/reinstall cycle must leave the class back to a
     ;; state install! can weave again. A failed retransform inside uninstall!
-    ;; skips mark-uninstalled! (registry.clj:610), which is the only writer of
-    ;; :registered? false (registry.clj:337-342), so the status would keep
-    ;; claiming :registered? true for a spec lookup no longer returns.
+    ;; skips mark-uninstalled!, which is the only writer of :registered?
+    ;; false, so the status would keep claiming :registered? true for a spec
+    ;; lookup no longer returns.
     (api/uninstall! spec-id)
     (when (api/lookup spec-id)
       (fail! "phase2: lookup still returns the spec after uninstall!" 61))
@@ -157,8 +157,8 @@
     (install-and-probe "phase2/after-uninstall-reinstall" spec-id 63)
 
     ;; Phase 3 -- clear! is the one the contract fixture calls, and it is the
-    ;; only one that does NOT retransform (registry.clj:629-636). The class is
-    ;; therefore still woven, pointing at a spec that no longer exists.
+    ;; only one that does NOT retransform. The class is therefore still woven,
+    ;; pointing at a spec that no longer exists.
     ;;
     ;; The reinstall uses a DIFFERENT id on purpose. Reusing the same id would
     ;; find that leftover advice, resolve the same method-key, and pass -- which
