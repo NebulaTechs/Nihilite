@@ -2,6 +2,7 @@
   (:require [clojure.test :refer [deftest testing is use-fixtures]]
             [nihilite.builder.api :as api]
             [nihilite.builder.registry :as reg]
+            [nihilite.builder.registry.dispatch :as dispatch]
             [nihilite.test.fixtures :as fx]))
 
 (use-fixtures :each fx/reg-cleanup)
@@ -43,6 +44,36 @@
               :bridge          (fn [_ctx] nil)}]
     (is (thrown? clojure.lang.ExceptionInfo
                  (reg/install! spec)))))
+
+(deftest a-custom-action-dispatches-as-observe
+  ;; The README promises that a custom action is accepted by install! and
+  ;; runs as :observe when the dispatch layer does not recognise it. The
+  ;; dispatch layer branches on :cancel and :subscriber by name, so an
+  ;; unrecognised action falls through to the same branch :observe takes:
+  ;; the bridge runs, the hook counts as fired, and nothing is cancelled.
+  ;; Asserting only that install! accepted the action would not catch a
+  ;; dispatch layer that dropped it on the floor.
+  (let [k    ::dispatch-probe
+        seen (atom 0)]
+    (try
+      (reg/register-action! k)
+      (is (true? (reg/install! {:id              "custom-dispatch"
+                                 :target-internal "java/lang/String"
+                                 :method-name     "length"
+                                 :descriptor      "()I"
+                                 :position        :entry
+                                 :action          k
+                                 :bridge          (fn [_ctx] (swap! seen inc) nil)})))
+      (is (nil? (dispatch/dispatch-for-spec "custom-dispatch" nil (object-array 0)))
+          "an unrecognised action contributes no return value")
+      (is (= 1 @seen) "the bridge ran")
+      (is (= 1 (:fired (reg/install-status! "custom-dispatch")))
+          "and the hook counts as fired")
+      (is (zero? (:cancelled (reg/install-status! "custom-dispatch")))
+          "and nothing was cancelled, which is what :observe does")
+      (finally
+        (reg/uninstall! "custom-dispatch")
+        (reg/unregister-action! k)))))
 
 ;; actions-registry is a defonce atom and fx/reg-cleanup calls reg/clear!,
 ;; which does not touch it. Every test below therefore restores what it
