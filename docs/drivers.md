@@ -68,14 +68,14 @@ clojure -T:build retransform-driver      # one driver on its own
 
 **`javaagent-driver`'s child runs in a working directory of its own**, a fresh
 temp directory, and the driver asserts that the agent left it untouched. The
-agent generates six classes at mount time and used to save them to
-`target/classes` — a *relative* path, so it resolved against the working
-directory of whatever JVM mounted the agent. That put six `.class` files into
-the host application's directory on every mount, and a JVM whose working
-directory was not writable could not mount the agent at all: ByteBuddy's
-`saveIn` threw `Could not create directory: target/classes/nihilite/trainer`
-out of `premain` and the JVM aborted with exit 134. The bytes are kept in
-memory and read from there, so nothing on disk was ever needed.
+agent generates its classes at mount time and keeps their bytes in memory; the
+transformer reads them from there. Writing them to a *relative* path such as
+`target/classes` would resolve against the working directory of whatever JVM
+mounted the agent, which puts `.class` files into the host application's
+directory on every mount, and a JVM whose working directory is not writable
+could not mount the agent at all: ByteBuddy's `saveIn` threw
+`Could not create directory: target/classes/nihilite/trainer` out of `premain`
+and the JVM aborted with exit 134.
 
 **`javaagent-driver` and the standalone `jar-smoke` pass use `-javaagent:`,
 never `-java -jar`.** Weaving needs a real `Instrumentation`, and only the
@@ -89,7 +89,7 @@ every Nihilite class it uses comes out of the agent jar. A child that could
 see `src/main/clojure` would resolve edited namespaces straight from disk and
 prove nothing about the artifact.
 
-**The six example rows run the packaged agent jar against the example scripts
+**The example rows run the packaged agent jar against the example scripts
 in child JVMs whose classpath holds only third-party jars.** Every Nihilite
 class used by an example or its probe therefore comes out of the agent jar.
 The rows test the release artifact rather than the working tree, and they
@@ -102,11 +102,11 @@ attaching process loads the packaged agent jar through
 to run the session lifecycle in that target.
 
 **`prod-bootstrap-driver` waits for the worker's dispatcher rather than
-installing it.** It used to install `install-redefine-dispatcher!` itself right
-after `premain`, which masked a real failure: the worker lost a `require` race,
-never installed the dispatcher, and the driver quietly supplied the missing
-piece. The one thing the driver exists to prove was the thing it was papering
-over. It now waits and lets the `:redefine` assertion be a real gate.
+installing it.** Installing `install-redefine-dispatcher!` itself right after
+`premain` would mask a real failure: the worker lost a `require` race, never
+installed the dispatcher, and the driver quietly supplied the missing piece.
+The one thing the driver exists to prove would be the thing it was papering
+over. The driver waits and lets the `:redefine` assertion be a real gate.
 
 That race was real: `clojure.core/load-one` evaluates the whole file and only
 then records the lib in `*loaded-libs*`, so `RT/var` on a namespace another
@@ -142,12 +142,3 @@ would freeze the boundary rather than measure it, so a future fix still
 passes. What it does assert is that installing on a bootstrap-loader class
 neither throws nor reports an empty woven count, which is the failure that had
 no signal at all before.
-
-A third pass used to live here: `nihilite.test.init-service-driver`, which
-measured that an init script can deploy its own network service and put a jar
-the agent has never seen onto the classloader. It was deleted on 2026-10-10
-because nothing could run it — it was the only driver without a `gen-class`
-form, so it had no AOT class, no `build.clj` task, and no path from `check` or
-CI. It had already been invalidated twice by unrelated changes without anything
-going red, which is the argument for not leaving anything outside `check` that
-looks load-bearing — and this one was not even reachable outside `check`.

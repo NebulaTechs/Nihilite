@@ -186,16 +186,9 @@
 (defn- ensure-compiled!
   "AOT-compiles what a driver needs, ONCE per process.
 
-   Every driver used to recompile both sets before it ran: compile-clj
-   takes about ten seconds and compile-test-drivers! about three, and
-   `check` runs twenty-two drivers. So almost five minutes of every CI job
-   went into recompiling the same twenty-three namespaces twenty-three
-   times over, and the source does not change between two drivers of one
-   run.
-
-   The flags are reset by clean, which is what wipes the directories they
-   describe, so a build that wipes and rebuilds still knows what is on
-   disk."
+   The source does not change between two drivers of one run, so
+   recompiling the AOT sets before every driver only spends the CI job's
+   time on the same bytes again."
   []
   (when-not @main-compiled
     (compile-clj nil))
