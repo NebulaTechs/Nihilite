@@ -2,11 +2,11 @@
   "ctx-return is the only public way to read a hooked method's return value
    (README, Hooks API section), and it is the one call site in the whole
    codebase that used defrecord field accessors. Clojure 1.12 does not emit
-   those, so it compiled and then threw
+   those, so the accessor form throws
    `IllegalArgumentException: No matching field found: getReturnValue` on
    every invocation -- once per read in a real `java -javaagent` JVM, which
-   produced 122MB of ERROR logs and made the process unusable. Nothing caught
-   it because no test called it and the only caller was an example.
+   floods stderr with ERROR logs and makes the process unusable. Nothing
+   catches it because no test calls it and the only caller is an example.
 
    These cases exist so the accessor form cannot come back unnoticed."
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
@@ -55,11 +55,11 @@
           "the bridge read the target's return value"))))
 
 (deftest ctx-cancel-through-a-context-works
-  (testing "cancelling through a HookContext used to throw
+  (testing "cancelling through a HookContext must not throw
             IllegalAccessError: Update to non-static final field
             HookContext.cancelled attempted from a different class. A
-            defrecord's fields are final, so ctx-cancel! could not write
-            the boolean it was asked to write."
+            defrecord's fields are final, so ctx-cancel! cannot write
+            the boolean field directly."
     (let [ev (dispatch/->hook-event {:id                  "spec-cancel"
                                      :position            :entry
                                      :target-internal     "java/lang/String"

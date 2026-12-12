@@ -6,12 +6,7 @@
    an :entry and a :throw hook on the same method share a method-key but not a
    bucket -- and that filter is load-bearing, not tidiness: :redefine bridges
    take (self args method-name) while every other position's bridge takes a
-   single ctx, so a bridge crossing positions would be an ArityException.
-
-   The test this file used to be called position-from-bucket-walks-entry-and-
-   throw, which said the opposite. It asserted only that each record carried
-   the right :position and that two specs matched the target, so nothing caught
-   the wrong claim in its own name."
+   single ctx, so a bridge crossing positions would be an ArityException."
   (:require [clojure.test :refer [deftest is use-fixtures]]
             [nihilite.builder.registry :as reg]
             [nihilite.test.fixtures :as fx]))
@@ -49,11 +44,10 @@
       "so the fan-out is within one position, not across positions"))
 
 (deftest the-bucket-does-not-leak-between-tests
-  ;; This namespace used to call (reg/clear!) at the top of its only test and
-  ;; install two specs it never removed, so they stayed in the global registry
-  ;; for the rest of the shared-JVM run. The manual clear! also meant the
-  ;; isolation came from this file rather than from a fixture, so any namespace
-  ;; inserted before it would have inherited whatever this one happened to
-  ;; wipe. fx/reg-cleanup does both halves.
+  ;; Isolation has to come from the fixture, not from a manual (reg/clear!)
+  ;; in the test body: a namespace inserted before this one would inherit
+  ;; whatever this one happened to wipe, and specs installed here without
+  ;; removal would stay in the global registry for the rest of the
+  ;; shared-JVM run. fx/reg-cleanup does both halves.
   (is (= [] (reg/matching "java/lang/String"))
       "reg-cleanup ran, so nothing survived from the previous test"))

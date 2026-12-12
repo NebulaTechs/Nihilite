@@ -6,15 +6,15 @@
    branches here need their own coverage, and it has to be arranged so they
    can be reached at all.
 
-   Two arrangement rules, both learned the hard way:
+   Two arrangement rules:
 
    Every spec below shares `:target-internal \"x\"`. A bucket is keyed by
    target+method+descriptor (registry/method-key), so specs on DIFFERENT
    targets sit in DIFFERENT buckets: a \"cancel\" spec on target \"y\" and a
    \"modify\" on target \"x\" never meet, and the walk only ever sees one spec.
-   This namespace previously used x/y/z and every test silently degenerated
-   into \"one :modify bridge's value is the result\" -- the cancel bridge was
-   never called. Same-target is what makes a bucket walk mean anything.
+   Spreading the specs across targets makes every test degenerate into \"one
+   :modify bridge's value is the result\" -- the cancel bridge is never
+   called. Same-target is what makes a bucket walk mean anything.
 
    `:cancel` is only legal at `:position :entry` (registry/install! throws
    :nihilite/cancel-requires-entry), so there is no return-position cancel to

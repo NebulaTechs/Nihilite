@@ -74,9 +74,9 @@
 (deftest dispatch-return-modify-narrows-a-number-to-the-target-type
   ;; A Clojure literal boxes to Long. The advice writes the bridge's value
   ;; into the target's return slot with a CHECKCAST to the target type, so a
-  ;; bridge returning a bare 7 against an int-returning method used to fail
+  ;; bridge returning a bare 7 against an int-returning method would fail
   ;; with "Long cannot be cast to Integer" from inside the woven method --
-  ;; naming neither the hook nor the spec. The narrowing happens in Clojure now
+  ;; naming neither the hook nor the spec. The narrowing happens in Clojure
   ;; so the value is right before the cast.
   (let [id "mod-narrow"
         _  (reg/install! {:id                id
@@ -104,9 +104,8 @@
 (deftest coerce-return-rejects-values-that-would-truncate
   ;; JVM's .byteValue/.intValue saturate instead of failing, so without a
   ;; range check a bridge returning 300 against a byte-returning method makes
-  ;; the woven method return 44 with no signal anywhere. Measured before the
-  ;; check existed: 300->44, 1e20->Integer/MAX_VALUE, NaN->0,
-  ;; Long/MAX_VALUE->-1.
+  ;; the woven method return 44 with no signal anywhere: 1e20 saturates to
+  ;; Integer/MAX_VALUE, NaN to 0, Long/MAX_VALUE to -1.
   (let [f #'dispatch/coerce-return
         rejected? (fn [rv desc]
                     (try (f rv desc) false
@@ -145,8 +144,8 @@
       (is (= 2147483647 (f Double/POSITIVE_INFINITY "()I"))))
     (testing "an integral Double IS range-checked"
       ;; 1e20 is exactly 10^20, so it has an integer value and it does not
-      ;; fit an int. This is the case that used to return
-      ;; Integer/MAX_VALUE with no signal.
+      ;; fit an int. This is the case that would return Integer/MAX_VALUE
+      ;; with no signal.
       (is (rejected? 1e20 "()I"))
       (is (rejected? 1e30 "()J"))
       (is (rejected? (biginteger "123456789012345678901234567890") "()J"))
