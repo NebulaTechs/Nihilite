@@ -2,9 +2,9 @@
   "The return value a :modify or :redefine bridge returns becomes the
    target method's return value: the advice is woven with
    @Advice.Return(typing = DYNAMIC), so the JVM casts whatever came back
-   to the target's declared return type. A wrong-shaped value used to
-   surface as a bare ClassCastException from inside the woven method,
-   naming neither the hook nor the spec.
+   to the target's declared return type. A wrong-shaped value is rejected
+   before it reaches the woven method, because a bare ClassCastException
+   from inside it names neither the hook nor the spec.
 
    Both checks are driven from the target method's DESCRIPTOR, not from
    the previous call's value. That distinction is the point of this
@@ -19,9 +19,9 @@
    The :redefine cases need the redefine dispatcher, and the fixture asks for
    it rather than relying on another namespace having installed it: install!
    blocks on that dispatcher before it will weave a :redefine hook, reg/clear!
-   does not remove it, and the contract runner happens to list
-   install-redefine-reject-test just above this one. Run alone, without
-   reg-cleanup-with-dispatcher, all five :redefine tests errored on
+   does not remove it, and the contract runner's namespace order is not a
+   dependency to lean on. Run alone, without reg-cleanup-with-dispatcher,
+   every :redefine test errors on
    :nihilite/redefine-dispatcher-unavailable."
   (:require [clojure.test :refer [deftest is use-fixtures]]
             [nihilite.builder.registry :as reg]
@@ -62,20 +62,21 @@
   (try (f) nil
        (catch clojure.lang.ExceptionInfo e (ex-data e))))
 
-;; :modify, reference return type -- the case the old check got wrong
+;; :modify, reference return type -- the case a previous-value check gets wrong
 (deftest modify-rejects-a-wrong-shape-even-when-the-previous-value-was-null
-  ;; The old check was (instance? (class original) rv). A method that
-  ;; returns null on this call makes original nil, and (instance? nil rv)
-  ;; is true for every rv -- so the check passed and the woven method
-  ;; then threw a bare CCE naming neither hook nor spec.
+  ;; Checking the shape against (instance? (class original) rv) fails when
+  ;; the method returns null on this call: original is nil, and
+  ;; (instance? nil rv) is true for every rv -- so the check passes and the
+  ;; woven method then throws a bare CCE naming neither hook nor spec.
   (let [id "wrong-shape"]
     (install id (fn [_] "not a bitset") :method "valueOf" :descriptor VALUE-OF-DESC)
     (is (invalid? #(dispatch/dispatch-return-for-spec id nil (one-long-array) nil))
         "a String is rejected against a BitSet-returning method even when original is nil")))
 
 (deftest modify-rejects-a-wrong-shape-whatever-the-previous-value-was
-  ;; These two calls differ only in data, so under the old check one
-  ;; passed and one failed. With the declared type they must agree.
+  ;; These two calls differ only in data, so a check that reads the
+  ;; previous value would pass one and fail the other. With the declared
+  ;; type they must agree.
   (let [id "shape-vs-data"]
     (install id (fn [_] 42) :method "valueOf" :descriptor VALUE-OF-DESC)
     (is (invalid? #(dispatch/dispatch-return-for-spec id nil (one-long-array) (bitset)))
@@ -122,12 +123,12 @@
 (deftest an-array-return-type-is-checked-like-any-other
   ;; A descriptor spells an array as [I / [[I / [Lfoo;, and none of those
   ;; is a class name: Class/forName rejects every array spelling, so the
-  ;; type has to be built a dimension at a time. Skipping that left a
+  ;; type has to be built a dimension at a time. Skipping that leaves a
   ;; String unchecked against an int[]-returning method -- the same
-  ;; silent acceptance the reference path had.
+  ;; silent acceptance the reference path is checked for.
   ;; Each case gets its own method name. Two specs on the same method
   ;; and arity are indistinguishable to lookup-spec-for-call, so reusing
-  ;; one name here would test the first spec eight times.
+  ;; one name here would test the first spec for every case.
   (doseq [[i [desc good bad]]
           (map-indexed vector
                        [["()[I"  (int-array 1)  "nope"]
@@ -169,10 +170,10 @@
     (is (invalid? #(dispatch/dispatch-return-for-spec id nil (object-array 0) nil))
         "a Long is not an int[]")))
 
-;; :redefine -- had no check at all
+;; :redefine -- the descriptor is the only available type source
 (deftest redefine-rejects-a-wrong-shape
-  ;; :redefine replaced the method body, so no value ever ran before it
-  ;; and there was nothing to compare against. The descriptor is the only
+  ;; :redefine replaces the method body, so no value ever runs before it
+  ;; and there is nothing to compare against. The descriptor is the only
   ;; available source, which is why it is the only check there can be.
   (let [id "redef-bad"]
     (install id (fn [_ _ _] "not a bitset") :method "valueOf"

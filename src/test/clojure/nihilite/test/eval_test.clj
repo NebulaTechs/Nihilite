@@ -35,8 +35,8 @@
   ;; The window is created on purpose rather than waited for. The running
   ;; flag is a stand-in whose deref waits, so the eval can finish between
   ;; the reader's two reads -- which is exactly what the race looks like
-  ;; from the reader's side, and it happens on every run instead of once in
-  ;; a few thousand.
+  ;; from the reader's side, and it happens on every run instead of
+  ;; depending on timing luck.
   (let [log      (atom [])
         flag     (atom 1)
         arrived  (java.util.concurrent.CountDownLatch. 1)
@@ -70,12 +70,12 @@
           "a snapshot that reports the eval as finished must carry the output it produced: a caller that trusts it stops polling, and an empty log means the output is gone"))))
 
 (deftest running-stays-true-while-a-later-eval-runs
-  ;; A second eval submitted while the first was executing used to make
-  ;; :running? report false for the whole of the second. The thread cleared
-  ;; :running when the first finished, and by then the second was already
-  ;; off the queue, so both of running?'s signals -- the atom and the queue
-  ;; size -- read empty. A caller waiting on it was told the work was done
-  ;; while it was still running.
+  ;; A second eval submitted while the first is executing must not make
+  ;; :running? report false for the whole of the second. If the thread
+  ;; clears :running when the first finishes, the second is already off the
+  ;; queue, so both of running?'s signals -- the atom and the queue size --
+  ;; read empty, and a caller waiting on it is told the work is done while
+  ;; it is still running.
   (let [sid (ev/open-session)]
     (ev/eval-in sid "(+ 1 1)")
     (ev/eval-in sid "(Thread/sleep 500)")
@@ -91,8 +91,8 @@
 
 (deftest a-caller-waiting-on-a-later-eval-is-not-released-early
   ;; The same defect seen through the thing a caller actually does: poll
-  ;; until :running? is false. It returned on the first poll, before the
-  ;; sleeping eval had produced anything.
+  ;; until :running? is false. The poll must not return before the sleeping
+  ;; eval has produced anything.
   (let [sid (ev/open-session)]
     (ev/eval-in sid "(+ 1 1)")
     (ev/eval-in sid "(Thread/sleep 400)")
@@ -252,14 +252,14 @@
     (ev/close-session sid)))
 
 (deftest an-interrupted-eval-is-not-a-failed-eval
-  ;; The InterruptedException used to escape the session thread and kill it.
-  ;; Two things went wrong at once. The session could never serve another
-  ;; eval, which is the promise docs/eval-protocol.md makes. And the JVM's
-  ;; default handler for an uncaught exception writes `Exception in thread
-  ;; "..." ` to stderr WITHOUT a trailing newline, before the stack trace --
-  ;; so any output written in that window landed on the same line, and a
-  ;; reader matching markers per line failed to see a marker that had been
-  ;; printed. Measured: the init-done marker arrived as
+  ;; An InterruptedException escaping the session thread kills it, and that
+  ;; breaks two things at once. The session can never serve another eval,
+  ;; which is the promise docs/eval-protocol.md makes. And the JVM's default
+  ;; handler for an uncaught exception writes `Exception in thread "..." `
+  ;; to stderr WITHOUT a trailing newline, before the stack trace -- so any
+  ;; output written in that window lands on the same line, and a reader
+  ;; matching markers per line fails to see a marker that has been printed.
+  ;; The init-done marker arrives as
   ;; `Exception in thread "nihilite-eval-s1" nihilite:init-done`.
   (let [sid (ev/open-session)]
     (ev/eval-in sid "(do (Thread/sleep 60000) :finished)")
