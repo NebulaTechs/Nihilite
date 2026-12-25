@@ -83,6 +83,15 @@
    `:redefine` are rejected with `:nihilite/invalid-action-on-throw` and
    `:nihilite/invalid-action-on-redefine`.
 
+   Cancellation semantics, by position. The ctx's `:cancel!` marks the event
+   cancelled; it never skips the method body by itself -- skipping is
+   exclusively the `:action :cancel` job at `:entry`. What the flag does do
+   is stop the bucket walk at `:return`: a subscriber, or a bridge that sets
+   it, prevents later hooks on the same method from running there. At
+   `:entry` and `:throw` the walk runs to the end regardless of the flag --
+   pinned by multi-hook-fanout-test -- so a subscriber at `:entry` is a pure
+   observer that also marks the event, and hooks after it still run.
+
    For `:position :redefine`, `install!` uses a fixed 5000 ms timeout while
    waiting for the redefine dispatcher. If the dispatcher is still unavailable,
    `install!` throws

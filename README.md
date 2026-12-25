@@ -13,8 +13,9 @@ JVM that is already running. There is no `.java` source in this repository.
   third-party method by name and descriptor; your function runs when the
   method is called, with the receiver and the arguments in hand.
 - **Change what a method returns.** A `:modify` bridge at `:return` replaces
-  the result. The value is narrowed to the target's return type, and one that
-  cannot represent it is rejected rather than silently truncated.
+  the result. The value is narrowed to the target's return type: an integral
+  value that does not fit is rejected rather than silently truncated, and a
+  non-integral floating-point value narrows as the JVM would narrow it.
 - **Stop a method before it runs.** A `:cancel` bridge at `:entry` skips the
   original body.
 - **Replace a method body.** A `:redefine` bridge takes the method over
@@ -94,6 +95,11 @@ runnable version is in [`examples/jdkstdlib/init.clj`](examples/jdkstdlib/init.c
 | `:throw` | yes | no | no | yes |
 | `:redefine` | yes | no | no | no |
 
+A bridge's `:cancel!` on the context marks the event cancelled but never
+skips the method body by itself; skipping is the `:cancel` action's job at
+`:entry`. The flag stops the remaining hooks in the bucket at `:return`
+only; at `:entry` and `:throw` the walk runs to the end regardless.
+
 A rejected combination throws an `ex-info` carrying a `:nihilite/kind`, so a
 caller can branch on the kind instead of matching on the message:
 `:nihilite/modify-requires-return`, `:nihilite/cancel-requires-entry`,
@@ -112,8 +118,9 @@ the return or throw state, the cancellation controls, `:thread-name`,
 `:timestamp-ns`, and a sequence number. A `:redefine` bridge instead receives
 `(self, args, method-name)`, and its return value replaces the original method
 result. `:modify` and `:redefine` values are checked and narrowed to the
-target's return type; incompatible values are rejected rather than silently
-truncated.
+target's return type; an integral value that does not fit is rejected rather
+than silently truncated, and a non-integral floating-point value narrows as
+the JVM would narrow it.
 
 When the target class is already loaded, `install!` verifies the target method
 without loading additional classes. A missing method or descriptor mismatch is
