@@ -453,11 +453,11 @@
 
 (defn- build-fields
   [builder fields]
-  (reduce (fn [b {:keys [name type static? volatile?]}]
+  (reduce (fn [b {:keys [name type static? volatile? visibility]}]
             (.defineField ^net.bytebuddy.dynamic.DynamicType$Builder b
                           ^String name
                           ^Class type
-                          (cond-> [Visibility/PUBLIC]
+                          (cond-> [(or visibility Visibility/PUBLIC)]
                             static? (conj Ownership/STATIC)
                             volatile? (conj net.bytebuddy.description.modifier.FieldManifestation/VOLATILE))))
           builder

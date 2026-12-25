@@ -44,15 +44,46 @@
 
 (defn- init-body
   "void init(MethodHandle, MethodHandle) — stores the agent's linking handle
-   and its fallback handle into the dispatcher's static fields."
+   and its fallback handle into the dispatcher's static fields, once.
+
+   The guard is load-bearing for the same reason the fields are private: the
+   dispatcher lives in the bootstrap loader, so every class in the JVM can
+   reach it, and a second init would re-point every future indy call site at
+   a handle of its choosing. A second init throws instead of overwriting.
+   This closes the plain-code path -- PUTSTATIC from another class is
+   rejected for a private field -- not the reflective one: setAccessible on
+   a bootstrap-loader class still succeeds, so a determined in-JVM attacker
+   with reflection can still reach the fields. The guard raises the bar from
+   'any code, one instruction' to 'reflection plus knowledge of the field
+   names'."
   [^MethodVisitor mv]
-  (.visitVarInsn mv Opcodes/ALOAD 0)
-  (.visitFieldInsn mv Opcodes/PUTSTATIC dispatcher-internal-name
-                   "bootstrap" "Ljava/lang/invoke/MethodHandle;")
-  (.visitVarInsn mv Opcodes/ALOAD 1)
-  (.visitFieldInsn mv Opcodes/PUTSTATIC dispatcher-internal-name
-                   "fallback" "Ljava/lang/invoke/MethodHandle;")
-  (.visitInsn mv Opcodes/RETURN))
+  (.visitFieldInsn mv Opcodes/GETSTATIC dispatcher-internal-name
+                   "initialized" "Z")
+  (let [l-armed (Label.)
+        ;; Bound to a local because visitLdcInsn takes Object and a type
+        ;; hint cannot sit on a string literal -- String is not IMeta, so
+        ;; the reader rejects ^Object "..." outright.
+        msg "nihilite indy dispatcher already initialized"]
+    (.visitJumpInsn mv Opcodes/IFNE l-armed)
+    (.visitVarInsn mv Opcodes/ALOAD 0)
+    (.visitFieldInsn mv Opcodes/PUTSTATIC dispatcher-internal-name
+                     "bootstrap" "Ljava/lang/invoke/MethodHandle;")
+    (.visitVarInsn mv Opcodes/ALOAD 1)
+    (.visitFieldInsn mv Opcodes/PUTSTATIC dispatcher-internal-name
+                     "fallback" "Ljava/lang/invoke/MethodHandle;")
+    (.visitInsn mv Opcodes/ICONST_1)
+    (.visitFieldInsn mv Opcodes/PUTSTATIC dispatcher-internal-name
+                     "initialized" "Z")
+    (.visitInsn mv Opcodes/RETURN)
+    (.visitLabel mv l-armed)
+    (.visitFrame mv Opcodes/F_SAME 0 (into-array java.lang.Object [])
+                 0 (into-array java.lang.Object []))
+    (.visitTypeInsn mv Opcodes/NEW "java/lang/IllegalStateException")
+    (.visitInsn mv Opcodes/DUP)
+    (.visitLdcInsn mv ^Object msg)
+    (.visitMethodInsn mv Opcodes/INVOKESPECIAL "java/lang/IllegalStateException"
+                      "<init>" "(Ljava/lang/String;)V" false)
+    (.visitInsn mv Opcodes/ATHROW)))
 
 (defn- bootstrap-body
   "CallSite bootstrap(Lookup, String, MethodType, Object[]) — forwards to the
@@ -91,11 +122,20 @@
 
 (def ^:private dispatcher-spec
   {:name bootstrap-dispatcher-name
-   :fields [{:name "bootstrap" :type MethodHandle :static? true :volatile? true}
-            {:name "fallback" :type MethodHandle :static? true :volatile? true}]
+   ;; The fields are PRIVATE on purpose. The dispatcher is injected into the
+   ;; bootstrap loader, so a public field would be writable by every class
+   ;; in the JVM with one PUTSTATIC -- a handle swap that silently re-points
+   ;; every future indy call site. Private confines plain-code writes to the
+   ;; dispatcher's own methods; init's once-guard closes the second call.
+   :fields [{:name "bootstrap" :type MethodHandle :static? true :volatile? true
+             :visibility net.bytebuddy.description.modifier.Visibility/PRIVATE}
+            {:name "fallback" :type MethodHandle :static? true :volatile? true
+             :visibility net.bytebuddy.description.modifier.Visibility/PRIVATE}
+            {:name "initialized" :type Boolean/TYPE :static? true
+             :visibility net.bytebuddy.description.modifier.Visibility/PRIVATE}]
    :methods [{:name "init" :static? true :return "void"
               :params ["java.lang.invoke.MethodHandle" "java.lang.invoke.MethodHandle"]
-              :body (emitter 2 init-body)}
+              :body (emitter 4 init-body)}
              {:name "bootstrap" :static? true :return "java.lang.invoke.CallSite"
               :params ["java.lang.invoke.MethodHandles$Lookup" "java.lang.String"
                        "java.lang.invoke.MethodType" "[Ljava.lang.Object;"]
@@ -312,10 +352,20 @@
   [^net.bytebuddy.asm.Advice$WithCustomMapping wcm advice-class-name]
   (.bootstrap wcm (bootstrap-method) (resolver-factory advice-class-name)))
 
+(defonce ^:private bridge-armed (atom false))
+
 (defn install-bridge!
   "Pushes the agent's linking handle and fallback handle into the
    bootstrap-side dispatcher. Those handles are the only path from a class in
-   java.base to code living in the agent loader."
+   java.base to code living in the agent loader.
+
+   The init call runs once per JVM, behind a compare-and-set gate:
+   installer/install is reachable both from arm-agent! and directly from a
+   driver that attaches the agent itself, so a second call here is the
+   normal case, not an error -- and the handles are the same anyway, because
+   the agent bootstrap class is defined once. The dispatcher's own init
+   throws on a second call with different handles; that guard is for callers
+   inside the JVM that bypass this namespace, not for this one."
   []
   (ensure-dispatcher!)
   (let [object-array-class (Class/forName "[Ljava.lang.Object;")
@@ -334,6 +384,7 @@
         ;; lookup or reflection runs into module access instead.
         init (.getMethod (dispatcher) "init"
                          (into-array Class [MethodHandle MethodHandle]))]
-    (.invoke ^java.lang.reflect.Method init nil
-             (object-array [linking-handle fallback-handle]))
+    (when (compare-and-set! bridge-armed false true)
+      (.invoke ^java.lang.reflect.Method init nil
+               (object-array [linking-handle fallback-handle])))
     linking-handle))
