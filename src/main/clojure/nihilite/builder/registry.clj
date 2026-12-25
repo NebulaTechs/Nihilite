@@ -727,7 +727,6 @@
     (when (= :redefine (:position norm-spec))
       (await-redefine-dispatcher! spec-id))
     (locking registry-lock
-      (bump-revision!)
       (let [prev (.put by-id spec-id norm-spec)
             replaced? (some? prev)
             spec-target-kw (:target-internal norm-spec)
@@ -775,6 +774,19 @@
         (when spec-method-bkt (.add spec-method-bkt norm-spec))
         (when-not replaced?
           (stats/ensure-stats spec-id))
+        ;; The revision bumps AFTER the index writes, not before. The
+        ;; transformer's negative cache reads the revision first and the
+        ;; index second, without this lock -- it runs on class-loading
+        ;; threads, which must not block on registry mutations. Bumped
+        ;; first, a reader could see the new revision with the index not
+        ;; yet written, cache a false negative under the new revision, and
+        ;; poison even the retransform this install runs below: the hook
+        ;; would register, report a woven count of 0, and never fire.
+        ;; Bumped last, a reader that sees the new revision necessarily
+        ;; sees the completed index; a reader on the old revision may see
+        ;; the new index, which is safe because only negative results are
+        ;; cached.
+        (bump-revision!)
         ;; A replaced spec changes the registry contents, so the armed
         ;; AgentBuilder must re-visit already-loaded matching classes —
         ;; otherwise the new bridge/position never reaches the JVM.
@@ -865,18 +877,21 @@
   (let [by-id     (get-by-id)
         by-method (get-by-method)]
     (locking registry-lock
-      (bump-revision!)
        (when-let [removed (.remove by-id (str id))]
          (let [target (:target-internal removed)
                b (index/live-bucket target)]
            (when b (.remove b removed))
            (index/forget-target! target b)
-           (when-let [mk (:method-key removed)]
-             (let [mb (.get by-method mk)]
-               (when mb (.remove mb removed))
-               (when (and mb (.isEmpty mb))
-                 (.remove by-method mk mb))))
-            (stats/remove-stats (:id removed))
+            (when-let [mk (:method-key removed)]
+              (let [mb (.get by-method mk)]
+                (when mb (.remove mb removed))
+                (when (and mb (.isEmpty mb))
+                  (.remove by-method mk mb))))
+            ;; Same order as index-and-weave!: the revision bumps after the
+            ;; index writes, so a stale negative-cache entry cannot survive
+            ;; under the revision that outlives the mutation.
+            (bump-revision!)
+             (stats/remove-stats (:id removed))
             (let [uninstaller @uninstaller-ref
                   count (try
                           (if uninstaller
@@ -911,8 +926,16 @@
                                              :nihilite/id   id
                                              :nihilite/cause (.getMessage t)}
                                             t))))]
-             (mark-uninstalled! (:id removed) count)
-             (if (zero? count)
+              ;; The status record is dropped on a successful uninstall
+              ;; rather than marked: install-status! answers the same
+              ;; registered? false / zero counters from its no-record
+              ;; branch, and keeping one record per id ever installed
+              ;; would grow without bound on an agent that churns hooks
+              ;; for months. A FAILED uninstall keeps its record -- the
+              ;; catch above wrote :last-error onto it, and that is the
+              ;; one outcome the no-record branch cannot express.
+              (.remove status-index (str (:id removed)))
+              (if (zero? count)
                (log/warn "hook removed from registry but 0 classes retransformed"
                          "(agent not armed or class not loaded):" (:id removed))
                (log/info "hook removed:" (:id removed) "retransformed=" count "class(es)"))
@@ -922,13 +945,20 @@
   [spec]
   (let [{:keys [id] :as m} spec
         spec-id (str id)]
-    (when (.get by-id spec-id)
-      (throw (ex-info (str ":id " spec-id " already installed; "
-                            "use install! (replace) or uninstall! first")
-                      {:nihilite/kind :nihilite/duplicate-spec-id
-                       :nihilite/id   spec-id
-                       :nihilite/spec spec})))
-    (install! m)))
+    ;; The check shares the registry lock with install!'s own mutation. Two
+    ;; concurrent install-fresh! calls with the same id would otherwise both
+    ;; pass this check and the second would silently REPLACE the first --
+    ;; the duplicate-spec-id contract would hold only when nobody races.
+    ;; locking is reentrant, so install!'s own acquisition inside is this
+    ;; same thread re-entering the monitor it already holds.
+    (locking registry-lock
+      (when (.get by-id spec-id)
+        (throw (ex-info (str ":id " spec-id " already installed; "
+                              "use install! (replace) or uninstall! first")
+                        {:nihilite/kind :nihilite/duplicate-spec-id
+                         :nihilite/id   spec-id
+                         :nihilite/spec spec})))
+      (install! m))))
 
 (defn clear!
   []

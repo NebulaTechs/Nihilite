@@ -53,9 +53,19 @@
     []))
 
 (defn bump-revision!
-  "Invalidates every cached negative match. Called on each mutation while the
-   registry lock is held, so a weave never observes a bumped counter with an
-   index that has not caught up."
+  "Invalidates every cached negative match. Called on each mutation AFTER the
+   index writes are complete, while the registry lock is held.
+
+   The order is load-bearing, and it is the reverse of what a first reading
+   suggests. The transformer's negative cache reads the revision and then
+   the index, without this lock -- it runs on class-loading threads, which
+   must not block on registry mutations. Bumped first, a reader could
+   observe the new revision with the index not yet written, cache a false
+   negative under the new revision, and every class load until the next
+   mutation would skip weaving. Bumped last, a reader that sees the new
+   revision necessarily sees the completed index; a reader on the old
+   revision may see the new index, which is harmless, because only negative
+   results are cached."
   []
   (.incrementAndGet ^AtomicLong revision-counter)
   nil)
