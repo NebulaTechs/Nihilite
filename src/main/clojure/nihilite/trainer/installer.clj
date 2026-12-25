@@ -129,7 +129,16 @@
    class's original bytecode removes the woven call site, and the remaining
    hooks are re-woven by the same transform.
 
-   A retransform failure propagates; it is not logged and swallowed."
+   Each class is retransformed in its own call because retransform is
+   batch-atomic: a single illegal class fails the whole batch, so one bad
+   target would leave every other class's advice in place. Failures are
+   collected and thrown as one ex-info after the remaining classes have
+   been processed -- per-class attribution without hiding anything. The
+   registry's retransform-loaded-matching! does the same on the install
+   path; the two must stay in step.
+
+   A retransform failure is logged per class and then thrown; it is not
+   swallowed."
   [^Instrumentation inst ^java.lang.String target-internal]
   (if (or (nil? inst) (nil? target-internal))
     0
@@ -139,10 +148,32 @@
                                      (= dot-name (.getName loaded))
                                      (.isModifiableClass inst loaded)))
                               (.getAllLoadedClasses inst))]
-      (when (seq candidates)
-        (.retransformClasses inst (into-array Class candidates))
-        (jul/info installer-log "HookInstaller uninstall: retransformed" dot-name))
-      (count candidates))))
+      (loop [remaining candidates
+             done 0
+             failed []]
+        (if (empty? remaining)
+          (do
+            (when (seq failed)
+              (throw (ex-info (str "uninstall retransform failed for "
+                                   (count failed) " class(es) matching "
+                                   target-internal)
+                              {:target target-internal
+                               :failed failed})))
+            (when (pos? done)
+              (jul/info installer-log "HookInstaller uninstall: retransformed" dot-name))
+            done)
+          (let [^java.lang.Class c (first remaining)
+                result (try
+                         (.retransformClasses inst (into-array Class [c]))
+                         (catch Throwable t
+                           (jul/error installer-log t "uninstall retransform failed for class"
+                                      (.getName c))
+                           t))]
+            (recur (rest remaining)
+                   (if (instance? Throwable result) done (inc done))
+                   (if (instance? Throwable result)
+                     (conj failed [(.getName c) (str result)])
+                     failed))))))))
 
 (defn uninstall-spec-with-target!
   "Variant of uninstall that accepts the target-internal directly,
