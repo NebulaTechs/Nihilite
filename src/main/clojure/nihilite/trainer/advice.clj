@@ -75,28 +75,46 @@
     (.invoke ^clojure.lang.IFn lookup host-internal method-name arg-count descriptor phase)))
 
 (defn hk-onEntry
-  "Forwarder body called by the generated HookAdvice.onEntry stub."
+  "Forwarder body called by the generated HookAdvice.onEntry stub.
+
+   The entry position has NO ByteBuddy-level suppress -- unlike :return and
+   :throw, whose OnMethodExit carries :suppress Throwable -- so anything this
+   function throws would land inside the HOST application's call. The try
+   below is therefore the containment boundary: HookCancelledException is
+   rethrown because skipOn consumes it to skip the method body, and every
+   other Throwable -- including the Errors dispatch-one! deliberately lets
+   out -- is logged and answered with nil, so the hooked method runs as if
+   no hook were there. Swallowing is not silence: the log carries the
+   throwable, and the dispatch layer's own contract (an Error escapes
+   dispatch-for-spec uncounted, pinned by dispatch-exception-test) is
+   unchanged -- this boundary sits above it."
   [^String method-name ^java.lang.Class host-class ^String descriptor ^Object self ^objects args]
-  (let [result (reentrancy-guard
-                 (fn []
-                   (let [spec-id (try
-                                   (lookup-spec (ap/host-internal host-class) method-name
-                                                (if (nil? args) 0 (alength args)) descriptor "entry")
-                                   (catch Throwable t
-                                     (log/error t "entry advice lookup failed")
-                                     (throw (exc/advice-ex! nil t))))]
-                     (when (not (nil? spec-id))
-                       (let [dispatch (clojure.lang.RT/var "nihilite.builder.registry.dispatch" "dispatch-for-spec")
-                             result (try
-                                      (.invoke ^clojure.lang.IFn dispatch spec-id self args)
-                                      (catch nihilite.crafter.HookCancelledException e
-                                        (throw e))
-                                      (catch Throwable t
-                                        (log/error t "entry advice dispatch failed")
-                                        (throw (exc/advice-ex! spec-id t))))]
-                         (when (= result :nihilite/short-circuit)
-                           (throw (exc/cancelled!)))
-                         nil)))))]
+  (let [result (try
+                 (reentrancy-guard
+                   (fn []
+                     (let [spec-id (try
+                                     (lookup-spec (ap/host-internal host-class) method-name
+                                                  (if (nil? args) 0 (alength args)) descriptor "entry")
+                                     (catch Throwable t
+                                       (log/error t "entry advice lookup failed")
+                                       (throw (exc/advice-ex! nil t))))]
+                       (when (not (nil? spec-id))
+                         (let [dispatch (clojure.lang.RT/var "nihilite.builder.registry.dispatch" "dispatch-for-spec")
+                               result (try
+                                        (.invoke ^clojure.lang.IFn dispatch spec-id self args)
+                                        (catch nihilite.crafter.HookCancelledException e
+                                          (throw e))
+                                        (catch Throwable t
+                                          (log/error t "entry advice dispatch failed")
+                                          (throw (exc/advice-ex! spec-id t))))]
+                           (when (= result :nihilite/short-circuit)
+                             (throw (exc/cancelled!)))
+                           nil)))))
+                 (catch nihilite.crafter.HookCancelledException e
+                   (throw e))
+                 (catch Throwable t
+                   (log/error t "entry advice failed; the hooked method runs")
+                   nil))]
     (when (= ::reentered result) nil)))
 
 (defn rt-onExit

@@ -62,7 +62,11 @@
    as an ordinary observer exception, reported a normal :exceptions, and
    answered ::no-return, so the worst failure this project has is the one it
    reported as routine. Letting an Error out of here means it reaches the
-   advice layer's advice-ex! wrapper, which can attach the spec-id.
+   advice layer, which can attach the spec-id. At :entry the advice layer is
+   also the containment boundary: hk-onEntry logs the Error and lets the
+   hooked method run, because the entry advice carries no ByteBuddy suppress
+   and a throw there would land inside the host application's call. At
+   :return and :throw the OnMethodExit :suppress does the same.
 
    Note this does NOT change cancellation: HookCancelledException extends
    RuntimeException (crafter/exceptions.clj), so it is still an Exception and
@@ -596,7 +600,15 @@
    before it -- so the declared return type is the only available check.
    Without that check, a wrong-shaped return reaches the woven method
    unchecked and surfaces as a bare ClassCastException naming neither the
-   hook nor the spec."
+   hook nor the spec.
+
+   A spec that was there a moment ago and is gone now -- uninstall! or a
+   replacing install! won the race against the advice's own lookup -- is
+   answered with nil, not a throw. The dispatch runs inside the HOST
+   application's call of the redefined method, and an IllegalStateException
+   naming a registry race is not that method's failure; nil is the same
+   answer the advice's own no-spec path returns (rd-onRedefine), so the
+   method returns the stub default and the next call re-looks-up."
   [host-internal method-name self args descriptor]
   (let [param-count (count args)
         spec-id     (lookup-spec-for-call host-internal method-name param-count descriptor :redefine)]
@@ -621,10 +633,14 @@
           (catch Throwable t
             (log/error t "bridge redefine-fire failed (id=" spec-id ")")
             (throw t)))
-        (throw (IllegalStateException.
-                 (str "no bridge fn for spec id " spec-id))))
-      (throw (IllegalStateException.
-               (str "no spec for " host-internal "/" method-name "/" param-count))))))
+        ;; nil, not a throw: a :redefine spec without an IFn bridge is the
+        ;; documented "registers and never fires" case, and never-fires at
+        ;; this position means the method returns the stub default.
+        nil)
+      ;; nil, not a throw: this is the uninstall/replace race described
+      ;; above, and the host method must not see a registry race as its own
+      ;; failure.
+      nil)))
 
 (defn install-redefine-dispatcher!
   ([] (install-redefine-dispatcher! reg/set-redefine-dispatcher!))
