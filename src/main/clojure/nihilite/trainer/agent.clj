@@ -282,12 +282,23 @@
   [^String args ^Instrumentation inst]
   (binding [*ns* (find-ns 'nihilite.trainer.agent)]
     (let [t0     (System/nanoTime)
+          thread (Thread/currentThread)
+          prev-ccl (.getContextClassLoader thread)
           fresh? (arm-agent! "agentmain" inst)]
-      (when-not fresh?
-        (jul/info agent-log (format "[Nihilite Agent] agentmain no-op (HookInstaller already registered for %s)"
-                          (str (.get registered-on)))))
-      (agent-awaitWorkerReady)
-      (run-startup! args)
+      (try
+        (when-not fresh?
+          (jul/info agent-log (format "[Nihilite Agent] agentmain no-op (HookInstaller already registered for %s)"
+                              (str (.get registered-on)))))
+        (agent-awaitWorkerReady)
+        (run-startup! args)
+        (finally
+          ;; arm-agent! replaced this thread's null context classloader with
+          ;; the system one (ensure-context-classloader!). Restoring it hands
+          ;; the Attach Listener back the way this agent found it: the thread
+          ;; outlives this call and serves every later attach, including
+          ;; other agents' agentmain, which would otherwise inherit our
+          ;; loader choice.
+          (.setContextClassLoader thread prev-ccl)))
       (let [elapsed-ms (/ (- (System/nanoTime) t0) 1000000.0)]
         (jul/info agent-log (format "[Nihilite Agent] agentmain returned in %.0f ms" elapsed-ms))))))
 
