@@ -20,6 +20,12 @@
    4. A session keeps the Thread running its eval. That reference is the only
       reason an interrupt can exist, and it cannot be recovered once dropped,
       so it is kept from the start.
+   5. The log is bounded. A chatty eval must not exhaust the host JVM's heap:
+      one chunk is truncated at chunk-max-chars, and the log keeps only the
+      newest log-max-chunks chunks. Dropping the oldest is compatible with
+      the cursor read -- read-state filters by :seq, so a caller reading from
+      an older cursor simply gets fewer chunks, and the cursor stays
+      monotonic without a special case.
 
    The output invariants live here rather than in the API namespace. The API's
    own rationale is in nihilite.builder.eval.
@@ -51,14 +57,52 @@
       (pr-str (if (var? v) (deref v) v)))
     (catch Throwable _ "<unprintable>")))
 
+(def ^:private chunk-max-chars
+  "One output chunk is truncated to this many characters. A single println of
+   a huge string is one chunk, so a per-chunk bound is what keeps one write
+   from growing the log without limit; the marker says so rather than
+   silently dropping the tail."
+  16384)
+
+(def ^:private log-max-chunks
+  "The ordered log keeps at most this many chunks. Older chunks drop first:
+   read-state filters by :seq, so a caller reading from an older cursor gets
+   fewer chunks, and the cursor arithmetic -- the max of what was passed in
+   and the last chunk seen -- stays monotonic without any special case."
+  512)
+
+(def ^:private log-trim-threshold
+  "The log is rebuilt down to log-max-chunks only when it grows past this.
+   Trimming on every emit would copy the vector each time; trimming every
+   log-max-chunks emissions amortises the copy to O(1) per chunk. The
+   rebuild uses into [] rather than subvec alone because a subvec keeps the
+   whole backing array alive -- the trim would bound the count but not the
+   memory."
+  1024)
+
+(defn- truncate-chunk ^String [^String text]
+  (if (<= (count text) chunk-max-chars)
+    text
+    (str (subs text 0 chunk-max-chars) "\n...[truncated]")))
+
 (defn- emit!
   "The single output choke point for a session. Every chunk from every eval
    goes through here, which is what keeps the log ordered and leaves one place
-   to attach a streaming sink to."
+   to attach a streaming sink to.
+
+   This is also where the log's bound lives: the chunk is truncated to
+   chunk-max-chars and the log is trimmed to its newest log-max-chunks
+   entries once it passes log-trim-threshold. An eval that prints forever
+   therefore costs a bounded amount of the host JVM's heap, not all of it."
   [^Session s stream ^String text]
   (when (and text (seq text))
     (let [n (.incrementAndGet ^AtomicLong (:counter s))]
-      (swap! (:events s) conj {:seq n :stream stream :text text}))))
+      (swap! (:events s)
+             (fn [v]
+               (let [v (conj v {:seq n :stream stream :text (truncate-chunk text)})]
+                 (if (> (count v) log-trim-threshold)
+                   (into [] (subvec v (- (count v) log-max-chunks)))
+                   v)))))))
 
 (defn- part->string
   "Renders the (char[] or String, offset, length) forms of Writer/write."
@@ -86,6 +130,11 @@
               (cond
                 (nil? x) nil
                 (string? x) x
+                ;; A direct .write(char[]) lands here whole. part->string
+                ;; handles the (chars, off, len) arity below; without this
+                ;; branch the array fell through to (str x) and the log
+                ;; recorded "[C@1af2d8a" instead of its contents.
+                (instance? (Class/forName "[C") x) (String. ^chars x)
                 ;; proxy collapses write(int) and write(Object) into this one
                 ;; arity, so Writer's own write(int) -- which would encode the
                 ;; code point as a character -- never runs. A boxed Integer here

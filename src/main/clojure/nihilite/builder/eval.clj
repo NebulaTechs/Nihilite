@@ -64,7 +64,14 @@
    cheap.
 
    `:interrupted? true` means the request was delivered, not that the eval
-   stopped. Poll `snapshot` for `:running?` to find out."
+   stopped. Poll `snapshot` for `:running?` to find out.
+
+   The running check and the interrupt are two separate steps, not one
+   atomic one: an eval submitted by another caller between the `:running?`
+   read and the interrupt lands in that window and is dropped by the queue
+   clear, while this call reports `:not-running`. Sessions have no ownership
+   -- any caller may interrupt any session -- so this is a diagnostic API's
+   honest race rather than a correctness one."
   [^String sid]
   (if-let [s (session/lookup sid)]
     (if (:running? (session/read-state s nil))

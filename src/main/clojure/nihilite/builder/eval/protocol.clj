@@ -66,7 +66,8 @@
             [clojure.tools.logging :as log]
             [nihilite.builder.eval :as ev]
             [nihilite.builder.eval.session :as session])
-  (:import [java.net InetSocketAddress Socket]
+  (:import [java.io ByteArrayOutputStream]
+           [java.net InetSocketAddress Socket]
            [java.util Base64]))
 
 (def ^:const prefix "eval:")
@@ -81,6 +82,42 @@
   (or (some-> (System/getProperty wait-ms-property) str/trim not-empty
               parse-long)
       30000))
+
+(def ^:const connect-timeout-ms
+  "TCP connect budget for both eval sockets. A peer that cannot be reached
+   within five seconds is not going to answer this request."
+  5000)
+
+(def ^:const read-timeout-ms
+  "Per-read SO_TIMEOUT on the code socket. The attacher writes the code and
+   closes its half; a peer that goes silent for this long mid-transfer is
+   broken. Without the timeout the read would block the Attach Listener
+   forever -- agentmain runs on that thread -- and every later attach
+   operation, jcmd and jstack included, would wedge with no error anywhere."
+  5000)
+
+(def ^:const code-read-budget-ms
+  "Total wall-clock budget for one code transfer. SO_TIMEOUT bounds each
+   individual read; a peer that drips one byte per timeout would otherwise
+   stretch the transfer out indefinitely while never quite blocking."
+  30000)
+
+(def ^:const max-code-bytes
+  "Upper bound on code read from a socket. The socket form exists to lift the
+   code out of the capped attach request, not to stream unbounded data into
+   the target's heap; 4 MiB is sixteen times the v2 request cap and orders of
+   magnitude past any eval request."
+  (* 4 1024 1024))
+
+(def ^:const reply-write-timeout-ms
+  "Wall-clock budget for writing one reply. The write runs on a watchdog
+   thread because a socket write has no SO_TIMEOUT: a peer that accepts and
+   never reads fills the kernel buffers and blocks the write forever, and
+   this write runs on the Attach Listener. On timeout the socket is closed,
+   which unblocks the writer with a SocketException. The eval has already
+   run by then, so losing the reply is the same handled outcome as any other
+   transport failure."
+  5000)
 
 (defn- b64-decode ^String [^String s]
   (String. (.decode (Base64/getDecoder) s)))
@@ -139,23 +176,45 @@
 
    The target connects, writes the token on the first line so the attacher
    can check it is talking to the agent that answered its request, and then
-   reads until the attacher closes its half of the connection. The size of
-   the code is bounded by nothing but the socket, which is the whole point:
-   the attach argument it arrived in is capped at 1024 bytes on a v1 target
-   and at 256KB per request on a v2 one."
+   reads until the attacher closes its half of the connection. The socket
+   form still lifts the code out of the capped attach request (1024 bytes
+   per argument on a v1 target, 256KB per request on a v2 one), but the
+   transfer itself is bounded three ways, because agentmain runs on the
+   Attach Listener and an unbounded block there wedges every later attach
+   operation -- jcmd, jstack, jmap, other agents -- until the JVM restarts,
+   with no error anywhere. Each read carries an SO_TIMEOUT, the whole
+   transfer a wall-clock budget, and the code a size cap; exceeding any of
+   them throws, and the attacher sees a failed loadAgent instead of a hung
+   one.
+
+   The bytes are decoded once at the end rather than per chunk: a multi-byte
+   UTF-8 character split across two reads would otherwise decode as garbage
+   in both."
   [{:keys [host port token]}]
   (with-open [sock (Socket.)]
-    (.connect sock (InetSocketAddress. ^String host (int port)) 5000)
+    (.connect sock (InetSocketAddress. ^String host (int port)) connect-timeout-ms)
+    (.setSoTimeout sock (int read-timeout-ms))
     (let [out (.getOutputStream sock)]
       (.write out (.getBytes ^String (str token "\n") "UTF-8"))
       (.flush out))
-    (let [in  (.getInputStream sock)
-          buf (byte-array 8192)]
-      (loop [sb (StringBuilder.)]
+    (let [in   (.getInputStream sock)
+          buf  (byte-array 8192)
+          baos (ByteArrayOutputStream.)
+          deadline (+ (System/nanoTime)
+                      (.toNanos java.util.concurrent.TimeUnit/MILLISECONDS
+                                (long code-read-budget-ms)))]
+      (loop [total 0]
+        (when (> (System/nanoTime) deadline)
+          (throw (ex-info "eval code transfer exceeded its time budget"
+                          {:budget-ms code-read-budget-ms :bytes total})))
+        (when (> total max-code-bytes)
+          (throw (ex-info "eval code exceeds the socket-transfer cap"
+                          {:max-bytes max-code-bytes :bytes total})))
         (let [n (.read in buf)]
           (if (neg? n)
-            (.toString sb)
-            (recur (.append sb (String. buf 0 n "UTF-8")))))))))
+            (String. (.toByteArray baos) "UTF-8")
+            (do (.write baos buf 0 n)
+                (recur (+ total n)))))))))
 
 (defn read-code!
   "Resolves the CODE-SOURCE half of a request into the code string.
@@ -204,12 +263,40 @@
     reply))
 
 (defn- send-tcp!
+  "Writes the reply to the attacher's socket under a watchdog. The write
+   itself runs on a daemon thread and this call waits reply-write-timeout-ms
+   for it; on timeout the socket is closed, which unblocks a writer stuck in
+   .write with a SocketException. Throwing is safe here: reply! catches,
+   logs, and answers :failed, and the eval has already run."
   [{:keys [host port token]} ^String payload]
-  (with-open [sock (Socket.)]
-    (.connect sock (InetSocketAddress. ^String host (int port)) 5000)
-    (let [out (.getOutputStream sock)]
-      (.write out (.getBytes ^String (str token "\n" payload) "UTF-8"))
-      (.flush out))))
+  (let [sock (Socket.)
+        ;; clojure.core/promise is a FUNCTION, not a class: (promise.) would
+        ;; try to instantiate a class named promise and die with
+        ;; "Unable to resolve classname: promise" on the startup thread.
+        done (promise)]
+    (try
+      (.connect sock (InetSocketAddress. ^String host (int port)) connect-timeout-ms)
+      (doto (Thread. (fn []
+                       (try
+                         (let [out (.getOutputStream sock)]
+                           (.write out (.getBytes ^String (str token "\n" payload) "UTF-8"))
+                           (.flush out)
+                           (deliver done :ok))
+                         (catch Throwable t
+                           (deliver done t)))))
+        (.setDaemon true)
+        (.start))
+      (let [r (deref done reply-write-timeout-ms :timeout)]
+        (if (identical? :ok r)
+          :ok
+          (throw (ex-info "eval reply write failed or timed out"
+                          {:outcome (if (identical? :timeout r)
+                                      :timeout
+                                      (str r))}))))
+      (finally
+        ;; Closing unblocks a writer still stuck in .write; a writer that
+        ;; already delivered sees a plain socket close after its flush.
+        (.close sock)))))
 
 (defn reply!
   "Sends the reply through the transport. A transport that cannot be REACHED
@@ -243,7 +330,15 @@
    not an eval request, so the caller can keep its previous behaviour."
   [^String args]
   (if-let [{:keys [transport code-source]} (parse-request args)]
-    (let [code  (read-code! code-source)
+    (let [code  (try
+                  (read-code! code-source)
+                  (catch Throwable t
+                    ;; The Attach Listener surfaces nothing to the attacher
+                    ;; beyond a bare loadAgent failure, so the reason a code
+                    ;; source could not be read has to land in the target's
+                    ;; log or it is lost.
+                    (log/error t "eval code source could not be read")
+                    (throw t)))
           reply (assoc (run-request! {:code code}) :token (:token transport))]
       (reply! transport (pr-str reply))
       reply)
